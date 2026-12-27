@@ -50,6 +50,7 @@ Any CLI that starts an interactive session with a prompt as its last argument ca
 - **Codex always gets a sandbox:** `read-only` for a Read Only session in DSH and `workspace-write` for the others, whatever your `config.toml` says.
 - **Codex with your own model provider** reports that it is not logged in, so an automatic handoff skips it. Picking it by hand works.
 - **New folders:** the tools ask whether to trust a folder the first time. An automatic handoff waits there for your answer.
+- **Nothing comes back to DSH.** DSH's conversation still ends where it stopped, so it may repeat finished steps, such as sending a message twice. Before you continue in DSH, ask the other tool for a short summary and paste it as your first message.
 - **The conversation goes to the other tool's provider,** tool output and any secrets the session saw included. The file is written to `~/.local/state/dsh-outage-handoff`, readable only by you, and deleted after 7 days, the next time DSH starts or hands off a session.
 - Tool results are included, but model reasoning, images and subagent conversations are not.
 - Background jobs and subagents that DSH had already started may keep running, and can still change files.
