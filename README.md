@@ -13,9 +13,10 @@ It starts a new conversation in the other tool. To stay in the same DSH session,
 Needs DSH 0.4, Linux or macOS, and at least one of these, signed in: [Claude Code](https://code.claude.com/docs) (`claude`), the Cursor CLI (`cursor-agent`) or [Codex](https://developers.openai.com/codex/cli) (`codex`, tested with 0.180.0).
 
 ```sh
-git clone https://github.com/gengwg/dsh-outage-handoff
-dsh plugin --profile web add ./dsh-outage-handoff
+dsh plugin --profile web add dsh-outage-handoff
 ```
+
+DSH installs a new release only 24 hours after it came out. To get it sooner, name the version: `dsh-outage-handoff@0.3.0`.
 
 ## Use
 
