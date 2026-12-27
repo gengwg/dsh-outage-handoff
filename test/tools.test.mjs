@@ -80,8 +80,9 @@ test('Claude counts as idle only when no background job is left', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'))
   t.after(() => rmSync(dir, { recursive: true }))
   const { hooks } = JSON.parse(TOOLS.claude.env(dir).DSH_HANDOFF_SETTINGS)
-  const fire = (event, input = {}) => {
-    for (const { command } of hooks[event][0].hooks) execFileSync('sh', ['-c', command], { env: { PATH: process.env.PATH, DSH_HANDOFF_DIR: dir }, input: JSON.stringify(input, null, 1) })
+  // Only Stop reads its input; writing to a command that does not can fail with EPIPE.
+  const fire = (event, input) => {
+    for (const { command } of hooks[event][0].hooks) execFileSync('sh', ['-c', command], { env: { PATH: process.env.PATH, DSH_HANDOFF_DIR: dir }, input: input && JSON.stringify(input, null, 1) })
     return readEvents(dir).idle
   }
   assert.equal(fire('UserPromptSubmit'), false)
@@ -90,7 +91,7 @@ test('Claude counts as idle only when no background job is left', (t) => {
   // The answer's own text must not be mistaken for the list.
   assert.equal(fire('Stop', { last_assistant_message: '"background_tasks": [{', background_tasks: [], session_crons: [] }), true)
   assert.equal(fire('UserPromptSubmit'), false)
-  assert.equal(fire('Stop'), true, 'an older CLI without the lists')
+  assert.equal(fire('Stop', {}), true, 'an older CLI without the lists')
 })
 
 test('only tools known to read leave a handoff untouched', () => {
