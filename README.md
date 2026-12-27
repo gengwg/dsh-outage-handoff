@@ -10,7 +10,7 @@ It starts a new conversation in the other tool. To stay in the same DSH session,
 
 ## Install
 
-Needs DSH 0.4, Linux or macOS, and at least one of these, signed in: [Claude Code](https://code.claude.com/docs) (`claude`), the Cursor CLI (`cursor-agent`) or [Codex](https://developers.openai.com/codex/cli) (`codex`).
+Needs DSH 0.4, Linux or macOS, and at least one of these, signed in: [Claude Code](https://code.claude.com/docs) (`claude`), the Cursor CLI (`cursor-agent`) or [Codex](https://developers.openai.com/codex/cli) (`codex`, tested with 0.180.0).
 
 ```sh
 git clone https://github.com/gengwg/dsh-outage-handoff
@@ -27,7 +27,7 @@ DSH stops working on the session first. Messages you had queued move to the othe
 
 | Session's access mode in DSH | What happens in the terminal tab |
 |---|---|
-| Auto review, Full access | Starts right away, in the tool's own reviewed mode (`--permission-mode auto`, `--auto-review`; for Codex, automatic approval review) |
+| Auto review, Full access | Starts right away, in the tool's own reviewed mode (`--permission-mode auto`, `--auto-review`, `--approve-for-me`) |
 | Anything else | The command is typed and waits for you to press Enter; normal prompts apply |
 
 If Claude Code reports that its plan is used up before it has changed anything, an automatic handoff moves on to the next tool, even if you have since switched to another session. If work may have begun, the notice asks you instead. Each tool is tried once. Only Claude Code reports a used-up plan, so nothing moves on from another tool by itself; keep Claude Code ahead of them in the order.

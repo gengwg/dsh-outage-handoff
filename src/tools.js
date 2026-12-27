@@ -75,9 +75,10 @@ export const TOOLS = {
     env: () => ({}),
     unguarded: () => false,
     // Spelled out, so a config.toml that skips approvals does not apply here. Codex
-    // asks nothing without a sandbox, so it always gets one, no wider than DSH's was.
+    // asks nothing without a sandbox, so it always gets one, no wider than DSH's was;
+    // --approve-for-me brings the workspace-write sandbox (seen with 0.180.0).
     command: ({ path, reviewed, writable }) =>
-      `${quote(path)} --sandbox ${writable ? 'workspace-write' : 'read-only'} --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
+      `${quote(path)} ${reviewed ? '--approve-for-me' : `--sandbox ${writable ? 'workspace-write' : 'read-only'} --ask-for-approval on-request`} "$DSH_HANDOFF_PROMPT"`,
   },
 }
 

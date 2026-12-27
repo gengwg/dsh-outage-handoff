@@ -329,7 +329,7 @@ step('Codex takes over by itself, and a custom command set in the card waits for
   provider.reply = { error: { status: 503, message: 'upstream unavailable' } }
   await send('finish the codex task')
   const [codex] = await until('codex', () => read('codex').length > 0 && read('codex'), 30_000)
-  assert.ok(codex.args.includes('approvals_reviewer=auto_review'))
+  assert.ok(codex.args.includes('--approve-for-me'))
   assert.match(codex.args.at(-1), /conversation\.md/)
   assert.match(codex.conversation, /finish the codex task/)
   await until('the running notice', async () => /continues in Codex/.test(await notice().innerText()))

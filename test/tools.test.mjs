@@ -48,8 +48,12 @@ test('reviewed sessions use the tool\'s own review mode and nothing ever skips c
   }
 })
 
-test('Codex gets its sandbox, approvals and reviewer spelled out, whatever its config says', () => {
-  const flags = (reviewed) => TOOLS.codex.command({ path: '/bin/codex', reviewed, writable: reviewed })
+test('Codex gets a sandbox and approvals spelled out, whatever its config says', () => {
+  const flags = (reviewed, writable) => TOOLS.codex.command({ path: '/bin/codex', reviewed, writable })
+  assert.equal(flags(true, true), '/bin/codex --approve-for-me "$DSH_HANDOFF_PROMPT"')
+  assert.equal(flags(false, true), '/bin/codex --sandbox workspace-write --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
+  assert.equal(flags(false, false), '/bin/codex --sandbox read-only --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
+})
   for (const reviewed of [true, false]) assert.match(flags(reviewed), / --ask-for-approval on-request /)
   assert.match(flags(true), /--sandbox workspace-write /)
   assert.match(flags(false), /--sandbox read-only /)
