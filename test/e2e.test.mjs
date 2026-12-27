@@ -196,7 +196,7 @@ after(async () => {
 /** Keep evidence when a step fails. */
 const step = (name, options, body) => test(name, { skip, timeout: 120_000 }, async (t) => {
   for (const file of ['claude', 'cursor-agent']) rmSync(join(home, `${file}.jsonl`), { force: true })
-  rmSync(join(home, 'limit-claude'), { force: true })
+  for (const marker of ['limit-claude', 'slow']) rmSync(join(home, marker), { force: true })
   writePatch(options)
   await startWeb()
   try { await body(t) } catch (error) {
