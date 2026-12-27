@@ -54,12 +54,6 @@ test('Codex gets a sandbox and approvals spelled out, whatever its config says',
   assert.equal(flags(false, true), '/bin/codex --sandbox workspace-write --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
   assert.equal(flags(false, false), '/bin/codex --sandbox read-only --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
 })
-  for (const reviewed of [true, false]) assert.match(flags(reviewed), / --ask-for-approval on-request /)
-  assert.match(flags(true), /--sandbox workspace-write /)
-  assert.match(flags(false), /--sandbox read-only /)
-  assert.match(flags(true), /approvals_reviewer=auto_review /)
-  assert.match(flags(false), /approvals_reviewer=user /)
-})
 
 test('a signed-out Codex is skipped', async (t) => {
   const status = (script) => { const bin = fakeCli(t, 'codex', script); return unavailableReason(TOOLS.codex, { PATH: bin, HOME: bin }) }
