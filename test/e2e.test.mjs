@@ -306,6 +306,7 @@ step('the settings card applies without a restart and is saved', { plugin: {} },
   const card = page.locator('[data-dsh-outage-handoff-settings]')
   const automatic = card.getByLabel('Hand off automatically')
   assert.equal(await automatic.isChecked(), false, 'automatic handoff must be off by default')
+  assert.equal(await card.getByLabel('Codex').isChecked(), false, 'an update must not send conversations to a new vendor')
   await shot('settings')
   await automatic.click()
   await until('automatic to be on', () => automatic.isChecked())

@@ -35,7 +35,7 @@ If Claude Code reports that its plan is used up before it has changed anything, 
 | Setting | Default | Meaning |
 |---|---|---|
 | `automatic` | `false` | Hand off without a click |
-| `order` | `[claude, cursor, codex]` | Tools to try, first to last. Add `custom` for your own command |
+| `order` | `[claude, cursor]` | Tools to try, first to last. Add `codex`, or `custom` for your own command |
 | `customName`, `customCommand` | empty | One more tool, see below |
 | `outageMinutes` | `3` | How long retries may go on before a provider counts as down |
 

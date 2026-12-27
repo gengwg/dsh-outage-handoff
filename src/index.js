@@ -13,8 +13,9 @@ export const PATH = '/api/dsh-outage-handoff'
 export const Config = z.object({
   automatic: z.boolean().default(false)
     .description('Hand off by itself, after a 15-second notice, when the model provider fails in the open session.').volatile(),
-  order: z.array(z.union([z.const('claude'), z.const('cursor'), z.const('codex'), z.const('custom')])).default(['claude', 'cursor', 'codex'])
-    .description('Tools to try, first to last. Remove one to never use it automatically.').volatile(),
+  order: z.array(z.union([z.const('claude'), z.const('cursor'), z.const('codex'), z.const('custom')])).default(['claude', 'cursor'])
+    // A tool gets the whole conversation, so an update never adds one here by itself.
+    .description('Tools to try, first to last. Only these are used automatically.').volatile(),
   customName: z.string().default('')
     .description('Name of the custom tool, as shown in the menu.').volatile(),
   customCommand: z.string().default('')
