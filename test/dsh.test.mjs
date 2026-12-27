@@ -135,7 +135,7 @@ test('with nothing replaced, only what is on this computer is listed, and a cust
     failures: createFailureTracker({ outageMs: () => 1 }),
     tools: () => ({ ghost: { label: 'Ghost', executable: 'no-such-agent-cli' }, custom: customTool({ name: 'Mine', command: 'mine' }) }),
     dsh: {
-      agent: async () => ({}), isDelegated: () => false, startsUnprompted: () => true, stop: async () => [], transcript: async () => '',
+      agent: async () => ({}), isDelegated: () => false, startsUnprompted: () => true, mayWrite: () => true, stop: async () => [], transcript: async () => '',
       openTerminal: async () => ({ type: async (...args) => { typed.push(args) }, close: async () => {}, state: async () => 'shell' }),
     },
   })
@@ -146,4 +146,11 @@ test('with nothing replaced, only what is on this computer is listed, and a cust
   const response = await ask(new Request('http://dsh/', { method: 'POST', body: JSON.stringify({ sessionId: 's1', action: 'start', tool: 'custom' }) }))
   assert.equal((await response.json()).notice.label, 'Mine')
   assert.deepEqual(typed, [['mine "$DSH_HANDOFF_PROMPT"', { submit: false }]])
+})
+
+test('only known access modes let another tool write or start by itself', () => {
+  for (const [preset, writes, starts] of [['read-only', false, false], ['custom', false, false], ['workspace-write', true, false], ['auto', true, true], ['danger-full-access', true, true]]) {
+    const dsh = createDsh({ permissionPresets: { current: () => preset } })
+    assert.deepEqual([dsh.mayWrite({}), dsh.startsUnprompted({})], [writes, starts], preset)
+  }
 })

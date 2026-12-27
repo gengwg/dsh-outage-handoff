@@ -46,6 +46,11 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
       return ['auto', 'danger-full-access'].includes(ctx.permissionPresets.current(agent.session))
     },
 
+    /** Whether the session's access mode lets DSH change files. A mode this does not know counts as no. */
+    mayWrite(agent) {
+      return ['workspace-write', 'auto', 'danger-full-access'].includes(ctx.permissionPresets.current(agent.session))
+    },
+
     /**
      * Stop the turn, including a pending retry wait, and take the messages DSH
      * had not started on, so two agents never do the same work.

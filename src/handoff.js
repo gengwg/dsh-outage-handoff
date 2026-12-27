@@ -18,7 +18,7 @@ const LAUNCH_MS = 10_000
  */
 export function createHandoffs({
   dsh, failures, settings, log, root = recordRoot(), pollMs = 1500, launchMs = LAUNCH_MS,
-  tools = () => TOOLS, unavailableReason = (id) => checkTool(tools()[id]), isUnguarded = (id) => tools()[id].unguarded(),
+  tools = () => TOOLS, unavailableReason = (_id, tool) => checkTool(tool), isUnguarded = (_id, tool) => tool.unguarded(),
   findTool = (id) => findExecutable(tools()[id].executable), isInstalled = (id) => tools()[id].custom || findTool(id) !== undefined,
 }) {
   const active = new Map()
@@ -49,11 +49,12 @@ export function createHandoffs({
   async function firstAvailable(tried) {
     const skipped = []
     for (const id of order()) {
-      if (tried.has(id) || !Object.hasOwn(tools(), id)) continue
-      const why = await unavailableReason(id)
-      if (!why) return id
+      const definition = tools()[id]
+      if (tried.has(id) || !definition) continue
+      const why = await unavailableReason(id, definition)
+      if (!why) return { tool: id, definition }
       tried.add(id)
-      skipped.push(`${tools()[id].label} (${why.replace('-', ' ')})`)
+      skipped.push(`${definition.label} (${why.replace('-', ' ')})`)
     }
     throw new HandoffError('no-tool', skipped.join(', '))
   }
@@ -64,25 +65,28 @@ export function createHandoffs({
     try { return await move() } finally { attempt.moving = false }
   }
 
-  async function launch(sessionId, { tool, automatic, reason, failureId, tried, chained }, attempt) {
+  /** A tool's definition is read once: the user may change the custom command while this runs. */
+  async function choose(tool, tried) {
+    if (!tool) return firstAvailable(tried)
+    const definition = Object.hasOwn(tools(), tool) ? tools()[tool] : undefined
+    if (!definition) throw new HandoffError('unknown-tool')
+    const why = await unavailableReason(tool, definition)
+    if (why && !(why === 'signed-out' && definition.signInOptional)) throw new HandoffError(why, definition.label)
+    return { tool, definition }
+  }
+
+  async function launch(sessionId, { tool: wanted, automatic, reason, failureId, tried, chained }, attempt) {
     const agent = await dsh.agent(sessionId)
     if (dsh.isDelegated(agent)) throw new HandoffError('subagent')
-    if (tool) {
-      const why = await unavailableReason(tool)
-      if (why && !(why === 'signed-out' && tools()[tool]?.signInOptional)) throw new HandoffError(why, tools()[tool].label)
-    } else tool = await firstAvailable(tried)
-
-    // Taken once: the user may change the custom command while this runs.
-    const definition = tools()[tool]
-    if (!definition) throw new HandoffError('unknown-tool')
+    const { tool, definition } = await choose(wanted, tried)
     const { label, env, custom } = definition
     const current = active.get(sessionId)
     const same = current?.tool === tool && (!custom || current.command === definition.command())
     if (same && isBusy(current) && await current.terminal.state() === 'tool') throw new HandoffError('working', label)
     const previous = current && current.phase !== 'waiting' ? current.label : undefined
     const reviewed = dsh.startsUnprompted(agent)
-    const unguarded = isUnguarded(tool)
-    const command = definition.command({ path: custom ? undefined : findTool(tool), reviewed })
+    const unguarded = isUnguarded(tool, definition)
+    const command = definition.command({ path: custom ? undefined : findTool(tool), reviewed, writable: dsh.mayWrite(agent) })
     const submit = reviewed && !unguarded && !custom
     removeOldRecords(root)
     const dir = createRecord(root)
@@ -208,7 +212,6 @@ export function createHandoffs({
 
     /** The user picked a tool, from the menu or a notice. */
     async startByHand(sessionId, tool) {
-      if (!Object.hasOwn(tools(), tool)) throw new HandoffError('unknown-tool')
       const failure = failures.ready(sessionId)
       const current = failure ? undefined : active.get(sessionId)
       await start(sessionId, {

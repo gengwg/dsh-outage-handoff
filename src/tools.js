@@ -74,10 +74,10 @@ export const TOOLS = {
     signInOptional: true,
     env: () => ({}),
     unguarded: () => false,
-    // Spelled out, so a config.toml that skips approvals does not apply here. The
-    // sandbox is left to the user's config unless DSH itself was allowed to write.
-    command: ({ path, reviewed }) =>
-      `${quote(path)}${reviewed ? ' --sandbox workspace-write' : ''} --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
+    // Spelled out, so a config.toml that skips approvals does not apply here. Codex
+    // asks nothing without a sandbox, so it always gets one, no wider than DSH's was.
+    command: ({ path, reviewed, writable }) =>
+      `${quote(path)} --sandbox ${writable ? 'workspace-write' : 'read-only'} --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
   },
 }
 

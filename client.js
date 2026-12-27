@@ -131,7 +131,7 @@ window.__ModuleLoader__.load({
           // A pasted tab or line break would make DSH ignore the command.
           const next = draft.replace(/[\x00-\x1f\x7f]+/g, ' ').trim()
           // A refused text stays in the field, to be tried again.
-          if (next === saved || await onSave(next)) setDraft(null)
+          if (next === saved || await onSave(next)) setDraft((now) => (now === draft ? null : now))
         },
       })
     }
@@ -140,10 +140,13 @@ window.__ModuleLoader__.load({
     function HandoffSettings({ form, t, view }) {
       const { value, writable } = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
       const [minutes, setMinutes] = React.useState(null)
-      const [refused, setRefused] = React.useState(false)
+      const [refused, setRefused] = React.useState([])
       if (view === 'summary' || !value) return null
       const save = (field, next) => {
-        const done = (accepted) => { setRefused(!accepted); return accepted }
+        const done = (accepted) => {
+          setRefused((fields) => [...fields.filter((other) => other !== field), ...(accepted ? [] : [field])])
+          return accepted
+        }
         return form.set(field, next).then(done, () => done(false))
       }
       const order = value.order ?? []
@@ -195,7 +198,7 @@ window.__ModuleLoader__.load({
             type: 'number', min: 0, max: 1440, step: 'any', style: formStyles.number, disabled: !writable,
             value: minutes ?? String(value.outageMinutes ?? ''), onChange: (event) => setMinutes(event.target.value), onBlur: saveMinutes,
           }), t('settings.minutes')),
-        refused && h('p', { role: 'alert', style: formStyles.hint }, t('settings.refused')))
+        refused.length > 0 && h('p', { role: 'alert', style: formStyles.hint }, t('settings.refused')))
     }
 
     async function request(path, options) {

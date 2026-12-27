@@ -12,7 +12,7 @@ const failTurn = { type: 'turn/end', data: { reason: { kind: 'error', error: { c
 
 const queuedMessage = { source: { kind: 'user' }, content: [{ type: 'text', text: 'do B instead' }] }
 
-function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, unavailable = {}, unguarded = [], missing = [], custom, queued = [], during = {} } = {}) {
+function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, writable = true, unavailable = {}, unguarded = [], missing = [], custom, queued = [], during = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   const terminals = []
   const steps = []
@@ -23,6 +23,7 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
     agent: async (id) => ({ id, session: { id, header: { origin: id === 'child' ? 'subagent' : undefined } } }),
     isDelegated: (agent) => agent.session.header.origin !== undefined,
     startsUnprompted: () => reviewed,
+    mayWrite: () => writable,
     // Like DSH, stopping a turn logs its end, which clears the failure.
     stop: async () => { await step('stop'); failures.observe(session, { type: 'turn/end', data: { reason: { kind: 'aborted' } } }); return queued },
     requeue: (_agent, messages) => { steps.push(`requeue ${messages.length}`) },
@@ -220,6 +221,14 @@ test('a signed-out tool is refused by hand, except Codex, which may not need a l
   assert.equal(s.terminals[0].title, 'Codex')
 })
 
+test('Codex may not write where DSH could not', async (t) => {
+  for (const [writable, sandbox] of [[true, 'workspace-write'], [false, 'read-only']]) {
+    const s = setup(t, { reviewed: false, writable })
+    await s.handoffs.startByHand('s1', 'codex')
+    assert.match(s.terminals[0].command, new RegExp(` --sandbox ${sandbox} `))
+  }
+})
+
 test('a changed custom command replaces the old one, and a cleared one is refused', async (t) => {
   const s = setup(t, { custom: { name: 'One', command: 'one' } })
   await s.handoffs.startByHand('s1', 'custom')
@@ -229,10 +238,16 @@ test('a changed custom command replaces the old one, and a cleared one is refuse
   await s.handoffs.startByHand('s1', 'custom')
   assert.deepEqual([s.terminals[0].current, s.terminals[1].title], ['closed', 'Two'])
 
-  let cleared
-  cleared = setup(t, { custom: { command: 'one' }, during: { check: () => { cleared.options.custom = undefined } } })
-  await assert.rejects(cleared.handoffs.startByHand('s1', 'custom'), code('unknown-tool'))
+  const cleared = setup(t, { custom: { command: 'one' } })
+  const starting = cleared.handoffs.startByHand('s1', 'custom')
+  cleared.options.custom = undefined
+  await assert.rejects(starting, code('unknown-tool'))
   assert.deepEqual(cleared.steps, [])
+
+  let late
+  late = setup(t, { custom: { command: 'one' }, during: { check: () => { late.options.custom = undefined } } })
+  await late.handoffs.startByHand('s1', 'custom')
+  assert.equal(late.terminals[0].command, 'one "$DSH_HANDOFF_PROMPT"', 'what the user picked')
 })
 
 test('a custom command waits for Enter even in Full access, and can be one of the tools', async (t) => {
