@@ -1,7 +1,7 @@
 // The conversation file handed to the next tool. It can hold anything the
 // session saw, so it is private to the user and removed after a week.
 import { randomUUID } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -23,12 +23,19 @@ export function removeOldRecords(root, now = Date.now()) {
     const { log, at = statSync(path).mtimeMs } = readHandoff(path) ?? {}
     if (now - at <= KEEP_MS) continue
     // A tool can still be adding to its log long after the handoff. The conversation goes on time all the same.
-    if (now - (ownFile(log)?.mtimeMs ?? 0) <= KEEP_MS) { rmSync(join(path, 'conversation.md'), { force: true }); continue }
+    if (now - lastWritten(log) <= KEEP_MS) { rmSync(join(path, 'conversation.md'), { force: true }); continue }
     try {
       if (log && basename(dirname(log)).startsWith(LOG_DIR) && lstatSync(dirname(log)).uid === process.getuid()) rmSync(dirname(log), { recursive: true, force: true })
     } catch { /* already gone, or the system will clean it */ }
     rmSync(path, { recursive: true, force: true })
   }
+}
+
+function lastWritten(log) {
+  try {
+    const stats = lstatSync(log)
+    return isOwn(stats) ? stats.mtimeMs : 0
+  } catch { return 0 }
 }
 
 export function createRecord(root) {
@@ -49,12 +56,7 @@ export function createLog() {
 }
 
 /** The temp folder is shared, and a reboot empties it: another user could have put a file there since. */
-function ownFile(path) {
-  try {
-    const found = lstatSync(path)
-    return found.isFile() && found.uid === process.getuid() ? found : undefined
-  } catch { return undefined }
-}
+const isOwn = (stats) => stats.isFile() && stats.uid === process.getuid()
 
 function readHandoff(dir) {
   try { return JSON.parse(readFileSync(join(dir, 'handoff.json'), 'utf8')) } catch { return undefined }
@@ -75,11 +77,12 @@ export function readHandoffs(root, sessionId) {
 
 /** The newest part of a tool's log, or nothing: one bad log must not hide the others or stop a handoff. */
 export function readLog({ log }) {
-  const { size } = ownFile(log) ?? {}
-  if (!size) return ''
   let file
   try {
-    file = openSync(log, 'r')
+    file = openSync(log, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stats = fstatSync(file)
+    if (!isOwn(stats)) return ''
+    const { size } = stats
     const buffer = Buffer.alloc(Math.min(size, LOG_BYTES))
     return buffer.toString('utf8', 0, readSync(file, buffer, 0, buffer.length, size - buffer.length)).trim()
   } catch { return '' } finally { if (file !== undefined) closeSync(file) }
