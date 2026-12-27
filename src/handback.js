@@ -41,7 +41,7 @@ export function createHandBack({ root }) {
     /** For the next tool: everything, told to DSH or not, because DSH's transcript leaves such notes out. */
     summary(sessionId) {
       const handoffs = ran(sessionId)
-      return handoffs.length === 0 ? '' : render(`This session was also handed to ${names(handoffs)}, outside DSH.`, handoffs)
+      return handoffs.length === 0 ? '' : render(`This session was also handed to ${names(handoffs)}, outside DSH. That can have been before the end of the conversation above, and later messages there win.`, handoffs)
     },
 
     /** The message to add to DSH's next step, or undefined when there is nothing new. */

@@ -19,12 +19,14 @@ export function removeOldRecords(root, now = Date.now()) {
   for (const name of readdirSync(root)) {
     const path = join(root, name)
     if (!ENTRY.test(name)) continue
-    const log = ownLog(readHandoff(path)?.log)
-    // A tool can still be adding to its log long after the handoff.
-    if (now - Math.max(statSync(path).mtimeMs, log?.mtimeMs ?? 0) <= KEEP_MS) continue
+    // The folder's own time is the fallback for records from before 0.3; it changes with every file in it.
+    const { log, at = statSync(path).mtimeMs } = readHandoff(path) ?? {}
+    if (now - at <= KEEP_MS) continue
+    // A tool can still be adding to its log long after the handoff. The conversation goes on time all the same.
+    if (now - (ownFile(log)?.mtimeMs ?? 0) <= KEEP_MS) { rmSync(join(path, 'conversation.md'), { force: true }); continue }
     try {
-      if (log && basename(dirname(log.path)).startsWith(LOG_DIR)) rmSync(dirname(log.path), { recursive: true, force: true })
-    } catch { /* the temp folder is cleaned by the system too */ }
+      if (log && basename(dirname(log)).startsWith(LOG_DIR) && lstatSync(dirname(log)).uid === process.getuid()) rmSync(dirname(log), { recursive: true, force: true })
+    } catch { /* already gone, or the system will clean it */ }
     rmSync(path, { recursive: true, force: true })
   }
 }
@@ -47,10 +49,10 @@ export function createLog() {
 }
 
 /** The temp folder is shared, and a reboot empties it: another user could have put a file there since. */
-function ownLog(path) {
+function ownFile(path) {
   try {
     const found = lstatSync(path)
-    return found.isFile() && found.uid === process.getuid() ? { path, size: found.size, mtimeMs: found.mtimeMs } : undefined
+    return found.isFile() && found.uid === process.getuid() ? found : undefined
   } catch { return undefined }
 }
 
@@ -71,13 +73,16 @@ export function readHandoffs(root, sessionId) {
     .filter((handoff) => handoff.sessionId === sessionId).sort((a, b) => a.at - b.at)
 }
 
-/** The newest part of a tool's log, or nothing. */
+/** The newest part of a tool's log, or nothing: one bad log must not hide the others or stop a handoff. */
 export function readLog({ log }) {
-  const found = ownLog(log)
-  if (!found) return ''
-  const buffer = Buffer.alloc(Math.min(found.size, LOG_BYTES))
-  const file = openSync(found.path, 'r')
-  try { return buffer.toString('utf8', 0, readSync(file, buffer, 0, buffer.length, found.size - buffer.length)).trim() } finally { closeSync(file) }
+  const { size } = ownFile(log) ?? {}
+  if (!size) return ''
+  let file
+  try {
+    file = openSync(log, 'r')
+    const buffer = Buffer.alloc(Math.min(size, LOG_BYTES))
+    return buffer.toString('utf8', 0, readSync(file, buffer, 0, buffer.length, size - buffer.length)).trim()
+  } catch { return '' } finally { if (file !== undefined) closeSync(file) }
 }
 
 /** Messages the user sent that DSH had not started on are the newest requests, so they go last. */

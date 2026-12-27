@@ -2,11 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createHandBack, NOTE_KIND } from '../src/handback.js'
-import { createLog, createRecord, removeOldRecords, updateHandoff } from '../src/record.js'
+import { createLog, createRecord, removeOldRecords, updateHandoff, writeConversation } from '../src/record.js'
 
 registerHooks({
   resolve: (specifier, context, next) => (specifier === '@deepseek-ai/schemastery'
@@ -17,7 +17,7 @@ const { createListener, createPreStep } = await import('../src/index.js')
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  let at = 0
+  let at = Date.now()
   const handoff = (label, { sessionId = 's1', started = true, lines = [], events } = {}) => {
     const dir = createRecord(root)
     const log = createLog()
@@ -118,6 +118,13 @@ test('only a plain file of this user is read as a log', (t) => {
   assert.match(text(s.handBack().message('s1')), /left no log/)
 })
 
+test('an unreadable log hides no other', { skip: process.getuid() === 0 && 'root can read it' }, (t) => {
+  const s = setup(t)
+  s.handoff('Claude Code', { lines: ['- a'] })
+  chmodSync(s.handoff('Cursor', { lines: ['- b'] }).log, 0)
+  assert.match(s.handBack().summary('s1'), /- a[^]*Cursor, started .*, left no log/)
+})
+
 test('an emoji cut in half does not reach DSH', (t) => {
   const s = setup(t)
   s.handoff('Cursor', { lines: ['\u{1F600}'.repeat(4100) + 'x'] })
@@ -135,15 +142,23 @@ test('old logs are removed with their record, but not while they grow or when th
   const s = setup(t)
   const { dir, log } = s.handoff('Cursor', { lines: ['- a'] })
   const past = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000)
-  utimesSync(dir, past, past)
+  const age = ({ dir }) => updateHandoff(dir, { at: past.getTime() })
+  writeConversation(dir, 'secret')
+  removeOldRecords(s.root)
+  assert.ok(existsSync(join(dir, 'conversation.md')), 'not old yet')
+  age({ dir })
   removeOldRecords(s.root)
   assert.ok(existsSync(log), 'written to just now')
+  assert.deepEqual(readdirSync(dir), ['handoff.json'], 'the conversation is not kept longer')
 
+  const empty = s.handoff('My agent')
   const stuck = s.handoff('Codex', { lines: ['- b'] })
-  for (const path of [log, stuck.log, stuck.dir]) utimesSync(path, past, past)
+  for (const old of [empty, stuck]) age(old)
+  for (const path of [log, stuck.log]) utimesSync(path, past, past)
   chmodSync(dirname(stuck.log), 0o500)
   removeOldRecords(s.root)
   chmodSync(dirname(stuck.log), 0o700)
-  assert.equal(existsSync(stuck.dir), false)
+  assert.deepEqual([existsSync(dir), existsSync(stuck.dir)], [false, false])
+  assert.equal(existsSync(dirname(empty.log)), false, 'also without a log')
   assert.deepEqual([existsSync(dir), existsSync(dirname(log))], [false, false])
 })
