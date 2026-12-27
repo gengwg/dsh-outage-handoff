@@ -85,7 +85,8 @@ test('a Cursor set to run everything is recognized as unguarded', (t) => {
 
 test('Claude may read the record folder and write its log, nothing more', () => {
   const { permissions } = JSON.parse(TOOLS.claude.env('/state/handoff-1', '/tmp/x/log.md').DSH_HANDOFF_SETTINGS)
-  assert.deepEqual(permissions, { allow: ['Read(//state/handoff-1/**)', 'Edit(//tmp/x/log.md)'] })
+  assert.deepEqual(permissions, { allow: ['Read(//state/handoff-1/**)', 'Read(//tmp/x/log.md)', 'Edit(//tmp/x/log.md)'] })
+  assert.doesNotMatch(TOOLS.claude.env('/state/handoff-1').DSH_HANDOFF_SETTINGS, /undefined/, 'no log, no rule')
   // Both tools ask to trust an added folder, which would stall every automatic handoff.
   for (const tool of Object.values(TOOLS)) assert.doesNotMatch(tool.command({ path: '/bin/x', reviewed: true }), /--add-dir/)
 })

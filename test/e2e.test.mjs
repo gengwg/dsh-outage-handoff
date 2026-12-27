@@ -369,7 +369,7 @@ step('what the other tool did reaches DSH with the next message, once, also afte
   await until('the running notice', async () => /continues in Claude Code/.test(await notice().innerText()))
   await notice().getByRole('button', { name: 'Switch to Cursor' }).click()
   const [cursor] = await until('cursor', () => read('cursor-agent').length > 0 && read('cursor-agent'))
-  assert.match(cursor.conversation, /After DSH stopped[^]*claude sent the release note/)
+  assert.match(cursor.conversation, /Outside DSH[^]*claude sent the release note/)
 
   await stopWeb()
   await startWeb()
@@ -387,6 +387,11 @@ step('what the other tool did reaches DSH with the next message, once, also afte
   await send('and now?')
   const later = await until('the next request', () => requests.find((messages) => messages.includes('and now?')))
   assert.equal(later.split('cursor-agent sent the release note').length, 2, 'told once')
+
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Continue in Codex' }).click()
+  const [codex] = await until('codex', () => read('codex').length > 0 && read('codex'))
+  assert.match(codex.conversation, /claude sent the release note[^]*cursor-agent sent the release note/, 'told to DSH before, and still needed here')
 })
 
 step('a background job cannot wake DSH beside the other tool, but the user can', { plugin: {} }, async () => {

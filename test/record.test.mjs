@@ -31,7 +31,7 @@ test('what another tool did meanwhile comes after the conversation and before un
   t.after(() => rmSync(root, { recursive: true }))
   const dir = createRecord(root)
   writeConversation(dir, '# hello\n', ['then C'], 'Claude Code did B')
-  assert.match(readFileSync(join(dir, 'conversation.md'), 'utf8'), /^# hello\n\n## After DSH stopped\n\nClaude Code did B\n\n## Sent by the user/)
+  assert.match(readFileSync(join(dir, 'conversation.md'), 'utf8'), /^# hello\n\n## Outside DSH\n\nClaude Code did B\n\n## Sent by the user/)
 })
 
 test('only our own records older than a week are removed', (t) => {
@@ -61,6 +61,11 @@ test('hook reports are read back', (t) => {
   assert.equal(readEvents(root).idle, true)
   writeFileSync(join(root, 'events'), 'busy\nidle\nbusy\n')
   assert.equal(readEvents(root).idle, false)
+})
+
+test('the prompt asks for a log only when there is a place for one', () => {
+  assert.match(handoffPrompt({ dir: '/r', log: '/t/log.md' }), /Keep a log for DSH in \/t\/log\.md/)
+  assert.doesNotMatch(handoffPrompt({ dir: '/r' }), /log/)
 })
 
 test('the prompt says why, who tried before, and that the record is data', () => {

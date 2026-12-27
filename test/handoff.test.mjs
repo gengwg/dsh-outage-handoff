@@ -320,6 +320,19 @@ for (const when of ['terminal', 'transcript', 'type']) {
   })
 }
 
+test('a tool counts as started once it runs, not while its command waits', async (t) => {
+  const s = setup(t, { reviewed: false })
+  await s.handoffs.startByHand('s1', 'claude')
+  const { env } = s.terminals[0]
+  const facts = () => JSON.parse(readFileSync(join(env.DSH_HANDOFF_DIR, 'handoff.json'), 'utf8'))
+  await s.settle()
+  assert.deepEqual([facts().sessionId, facts().label, facts().log, facts().started], ['s1', 'Claude Code', env.DSH_HANDOFF_LOG, undefined])
+  assert.ok(env.DSH_HANDOFF_SETTINGS.includes(`Edit(/${env.DSH_HANDOFF_LOG})`))
+  assert.ok(env.DSH_HANDOFF_PROMPT.includes(env.DSH_HANDOFF_LOG))
+  s.terminals[0].current = 'tool'
+  await s.until(() => facts().started)
+})
+
 test('switching tools ends the one still at work first', async (t) => {
   const s = setup(t)
   await s.handoffs.startByHand('s1', 'claude')

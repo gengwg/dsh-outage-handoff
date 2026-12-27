@@ -21,7 +21,7 @@ const unlessInBackground = ({ type, command }) => ({
 // Neither tool gets --add-dir: both ask whether to trust that folder, and it is
 // a new one on every handoff. The Read rule also allows less.
 const claudeSettings = (dir, log) => JSON.stringify({
-  permissions: { allow: [`Read(/${dir}/**)`, `Edit(/${log})`] },
+  permissions: { allow: [`Read(/${dir}/**)`, ...(log ? [`Read(/${log})`, `Edit(/${log})`] : [])] },
   hooks: {
     UserPromptSubmit: [{ hooks: [append('busy')] }],
     Stop: [{ hooks: [unlessInBackground(append('idle'))] }],

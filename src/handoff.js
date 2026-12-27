@@ -96,7 +96,7 @@ export function createHandoffs({
     // DSH keeps working until the terminal is ready, so a failure here costs nothing.
     const terminal = await dsh.openTerminal(agent, {
       title: label,
-      env: { ...env(dir, toolLog), DSH_HANDOFF_DIR: dir, DSH_HANDOFF_LOG: toolLog, DSH_HANDOFF_PROMPT: handoffPrompt({ dir, log: toolLog, reason, previous }) },
+      env: { ...env(dir, toolLog), DSH_HANDOFF_DIR: dir, DSH_HANDOFF_LOG: toolLog ?? '', DSH_HANDOFF_PROMPT: handoffPrompt({ dir, log: toolLog, reason, previous }) },
     }, lifetime.signal)
     const failure = failures.ready(sessionId)
     let queued
