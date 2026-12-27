@@ -64,7 +64,8 @@ function startProvider() {
 const fakeCli = (name, home) => `#!${process.execPath}
 const fs = require('node:fs'), { execFileSync } = require('node:child_process')
 const args = process.argv.slice(2)
-if (['auth', 'status', 'login'].includes(args[0])) { console.log('{"loggedIn":true,"isAuthenticated":true}'); process.exit(0) }
+if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0) }
+if (args[0] === 'auth' || args[0] === 'status') { console.log('{"loggedIn":true,"isAuthenticated":true}'); process.exit(0) }
 const dir = process.env.DSH_HANDOFF_DIR
 fs.appendFileSync(${JSON.stringify(join(home, `${name}.jsonl`))}, JSON.stringify({ args, cwd: process.cwd(), tty: process.stdin.isTTY, conversation: fs.readFileSync(dir + '/conversation.md', 'utf8') }) + '\\n')
 console.log('FAKE ${name} RUNNING')

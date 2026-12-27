@@ -70,11 +70,14 @@ export const TOOLS = {
     executable: 'codex',
     status: ['login', 'status'],
     signedOut: (stdout, stderr) => /^not logged in/im.test(`${stdout}\n${stderr}`),
+    // Codex also says this with a model provider of the user's own, which needs no login.
+    signInOptional: true,
     env: () => ({}),
     unguarded: () => false,
-    // Spelled out in both modes, so a config.toml that skips approvals does not apply here.
+    // Spelled out, so a config.toml that skips approvals does not apply here. The
+    // sandbox is left to the user's config unless DSH itself was allowed to write.
     command: ({ path, reviewed }) =>
-      `${quote(path)} --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
+      `${quote(path)}${reviewed ? ' --sandbox workspace-write' : ''} --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
   },
 }
 

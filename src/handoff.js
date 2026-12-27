@@ -27,9 +27,15 @@ export function createHandoffs({
   removeOldRecords(root)
 
   const order = () => [...new Set(settings.order())].filter((id) => Object.hasOwn(tools(), id))
-  /** With none installed, all are offered, so that picking one says what is missing. */
-  const installed = (ids) => { const found = ids.filter(isInstalled); return found.length > 0 ? found : ids }
-  const nextTool = (tried = new Set()) => installed(order()).find((id) => !tried.has(id))
+  const nextTool = (tried = new Set()) => order().find((id) => isInstalled(id) && !tried.has(id))
+  /** Tools to pick by hand. With none installed all are listed, so that picking one says what is missing. */
+  const pickable = () => {
+    const ids = Object.keys(tools())
+    const installed = ids.filter(isInstalled)
+    return installed.length > 0 ? installed : ids
+  }
+  /** The ones in the user's order, or whatever else is there when none of those is. */
+  const offered = () => { const ids = order().filter(isInstalled); return ids.length > 0 ? ids : pickable() }
   /** Another tool has this session's work. A command the user left unrun does not count once they are back in DSH. */
   const isWorking = (handoff) => handoff !== undefined
     && (handoff.phase === 'running' || (handoff.phase === 'waiting' && !handoff.returned))
@@ -43,7 +49,7 @@ export function createHandoffs({
   async function firstAvailable(tried) {
     const skipped = []
     for (const id of order()) {
-      if (tried.has(id)) continue
+      if (tried.has(id) || !Object.hasOwn(tools(), id)) continue
       const why = await unavailableReason(id)
       if (!why) return id
       tried.add(id)
@@ -63,15 +69,20 @@ export function createHandoffs({
     if (dsh.isDelegated(agent)) throw new HandoffError('subagent')
     if (tool) {
       const why = await unavailableReason(tool)
-      if (why) throw new HandoffError(why, tools()[tool].label)
+      if (why && !(why === 'signed-out' && tools()[tool]?.signInOptional)) throw new HandoffError(why, tools()[tool].label)
     } else tool = await firstAvailable(tried)
 
-    const { label, env, command, custom } = tools()[tool]
+    // Taken once: the user may change the custom command while this runs.
+    const definition = tools()[tool]
+    if (!definition) throw new HandoffError('unknown-tool')
+    const { label, env, custom } = definition
     const current = active.get(sessionId)
-    if (current?.tool === tool && isBusy(current) && await current.terminal.state() === 'tool') throw new HandoffError('working', label)
+    const same = current?.tool === tool && (!custom || current.command === definition.command())
+    if (same && isBusy(current) && await current.terminal.state() === 'tool') throw new HandoffError('working', label)
     const previous = current && current.phase !== 'waiting' ? current.label : undefined
     const reviewed = dsh.startsUnprompted(agent)
     const unguarded = isUnguarded(tool)
+    const command = definition.command({ path: custom ? undefined : findTool(tool), reviewed })
     const submit = reviewed && !unguarded && !custom
     removeOldRecords(root)
     const dir = createRecord(root)
@@ -103,7 +114,7 @@ export function createHandoffs({
         active.delete(sessionId)
         checkWanted()
       }
-      await terminal.type(command({ path: custom ? undefined : findTool(tool), reviewed }), { submit })
+      await terminal.type(command, { submit })
     } catch (error) {
       attempt.stopped = false
       try {
@@ -117,7 +128,7 @@ export function createHandoffs({
     tried.add(tool)
     failures.forget(sessionId)
     active.set(sessionId, {
-      tool, label, automatic, reason, failureId, tried, dir, terminal, unguarded,
+      tool, label, command, automatic, reason, failureId, tried, dir, terminal, unguarded,
       phase: submit ? 'running' : 'waiting', seen: false, typedAt: Date.now(),
       failure: undefined, hidden: false, returned: false, checking: false,
     })
@@ -170,8 +181,11 @@ export function createHandoffs({
     settings.automatic() && !failure.attempted && !failure.dismissed && !isWorking(active.get(sessionId))
 
   return {
-    /** Every tool that can be picked by hand, whether or not it is in the order. */
-    tools: () => installed(Object.keys(tools())).map((id) => ({ id, label: tools()[id].label })),
+    /** Every tool with its name, and whether the menu should list it. */
+    tools() {
+      const ids = pickable()
+      return Object.entries(tools()).map(([id, { label }]) => ({ id, label, pickable: ids.includes(id) }))
+    },
 
     /** What the session's notice should show, or null. */
     view(sessionId) {
@@ -181,7 +195,7 @@ export function createHandoffs({
         const next = nextTool() ?? null
         return {
           kind: 'offer', failureId: failure.id, reason: failure.reason, provider: failure.provider ?? null,
-          tools: installed(order()), automatic: next !== null && mayStartAutomatically(sessionId, failure), next,
+          tools: offered(), automatic: next !== null && mayStartAutomatically(sessionId, failure), next,
         }
       }
       const handoff = active.get(sessionId)

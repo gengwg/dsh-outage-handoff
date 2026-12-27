@@ -16,7 +16,7 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   const terminals = []
   const steps = []
-  const options = { automatic }
+  const options = { automatic, custom }
   const failures = createFailureTracker({ outageMs: () => 180_000 })
   const step = async (name) => { steps.push(name); await during[name]?.() }
   const dsh = {
@@ -47,7 +47,7 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
     isUnguarded: (id) => unguarded.includes(id),
     findTool: (id) => `/bin/${id}`,
     isInstalled: (id) => !missing.includes(id),
-    tools: () => (custom ? { ...TOOLS, custom: customTool(custom) } : TOOLS),
+    tools: () => (options.custom ? { ...TOOLS, custom: customTool(options.custom) } : TOOLS),
   })
   t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
   return {
@@ -192,17 +192,52 @@ test('only installed tools are offered, or all of them when there are none', asy
   const some = setup(t, { order: ['claude', 'codex', 'cursor'], missing: ['claude', 'codex'] })
   some.fail()
   assert.deepEqual([some.handoffs.view('s1').tools, some.handoffs.view('s1').next], [['cursor'], 'cursor'])
-  assert.deepEqual(some.handoffs.tools(), [{ id: 'cursor', label: 'Cursor' }])
+  assert.deepEqual(some.handoffs.tools().filter((tool) => tool.pickable), [{ id: 'cursor', label: 'Cursor', pickable: true }])
   await some.handoffs.startByHand('s1', 'cursor')
   assert.equal(some.handoffs.view('s1').next, null, 'nothing installed is left to switch to')
 
   const none = setup(t, { missing: ['claude', 'cursor', 'codex'] })
-  assert.deepEqual(none.handoffs.tools().map(({ id }) => id), ['claude', 'cursor', 'codex'])
+  assert.deepEqual(none.handoffs.tools().filter((tool) => tool.pickable).map(({ id }) => id), ['claude', 'cursor', 'codex'])
+  none.fail()
+  assert.equal(none.handoffs.view('s1').automatic, false, 'a countdown to nothing')
+})
+
+test('an installed tool outside the order is offered when none in it is, but never started by itself', async (t) => {
+  const s = setup(t, { missing: ['claude', 'cursor', 'codex'], custom: { command: 'agent' } })
+  s.fail()
+  const { tools, automatic, next } = s.handoffs.view('s1')
+  assert.deepEqual([tools, automatic, next], [['custom'], false, null])
+
+  const picked = setup(t, { order: ['codex'], missing: ['codex'] })
+  await picked.handoffs.startByHand('s1', 'claude')
+  assert.equal(picked.handoffs.view('s1').next, null)
+})
+
+test('a signed-out tool is refused by hand, except Codex, which may not need a login', async (t) => {
+  const s = setup(t, { unavailable: { claude: 'signed-out', codex: 'signed-out' } })
+  await assert.rejects(s.handoffs.startByHand('s1', 'claude'), code('signed-out'))
+  await s.handoffs.startByHand('s1', 'codex')
+  assert.equal(s.terminals[0].title, 'Codex')
+})
+
+test('a changed custom command replaces the old one, and a cleared one is refused', async (t) => {
+  const s = setup(t, { custom: { name: 'One', command: 'one' } })
+  await s.handoffs.startByHand('s1', 'custom')
+  s.terminals[0].current = 'tool'
+  await assert.rejects(s.handoffs.startByHand('s1', 'custom'), code('working'))
+  s.options.custom = { name: 'Two', command: 'two' }
+  await s.handoffs.startByHand('s1', 'custom')
+  assert.deepEqual([s.terminals[0].current, s.terminals[1].title], ['closed', 'Two'])
+
+  let cleared
+  cleared = setup(t, { custom: { command: 'one' }, during: { check: () => { cleared.options.custom = undefined } } })
+  await assert.rejects(cleared.handoffs.startByHand('s1', 'custom'), code('unknown-tool'))
+  assert.deepEqual(cleared.steps, [])
 })
 
 test('a custom command waits for Enter even in Full access, and can be one of the tools', async (t) => {
   const s = setup(t, { order: ['custom', 'claude'], custom: { name: 'My agent', command: 'agent run' } })
-  assert.deepEqual(s.handoffs.tools().at(-1), { id: 'custom', label: 'My agent' })
+  assert.deepEqual(s.handoffs.tools().at(-1), { id: 'custom', label: 'My agent', pickable: true })
   s.fail()
   await s.handoffs.startAutomatically('s1', s.handoffs.view('s1').failureId)
   assert.deepEqual([s.terminals[0].title, s.terminals[0].command, s.terminals[0].submit], ['My agent', 'agent run "$DSH_HANDOFF_PROMPT"', false])

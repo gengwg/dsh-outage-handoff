@@ -27,7 +27,7 @@ DSH stops working on the session first. Messages you had queued move to the othe
 
 | Session's access mode in DSH | What happens in the terminal tab |
 |---|---|
-| Auto review, Full access | Starts right away, in the tool's own reviewed mode (`--permission-mode auto`, `--auto-review`, `approvals_reviewer=auto_review`) |
+| Auto review, Full access | Starts right away, in the tool's own reviewed mode (`--permission-mode auto`, `--auto-review`; for Codex, automatic approval review with the `workspace-write` sandbox) |
 | Anything else | The command is typed and waits for you to press Enter; normal prompts apply |
 
 If Claude Code reports that its plan is used up before it has changed anything, an automatic handoff moves on to the next tool, even if you have since switched to another session. If work may have begun, the notice asks you instead. Each tool is tried once. Only Claude Code reports a used-up plan, so nothing moves on from another tool by itself; keep Claude Code ahead of them in the order.
@@ -41,12 +41,13 @@ If Claude Code reports that its plan is used up before it has changed anything, 
 
 ### Another tool
 
-Any CLI that starts an interactive session with a prompt as its last argument can be added under **Plugins > dsh-outage-handoff**: give it a name and a command, for example `copilot -i` or `opencode --prompt`. The plugin cannot know what such a tool does without asking, so it always waits for you to press Enter, in every access mode.
+Any CLI that starts an interactive session with a prompt as its last argument can be added under **Plugins > dsh-outage-handoff**: give it a name and a command, for example `copilot -i` or `opencode --prompt`. The command runs in your shell as you typed it. The plugin cannot know what such a tool does without asking, so it always waits for you to press Enter, in every access mode.
 
 ## Know before you turn it on
 
 - **DSH's guards do not come along.** Its sandbox, approvals and any policy plugin (a `kubectl` guard, for example) check only what DSH runs. After a handoff, only the other tool's own rules apply. For sessions that touch production, use Workspace Write so the handoff waits for Enter, or give those tools equivalent rules.
 - **Cursor set to "Run Everything"** ignores `--auto-review`, so the plugin never starts it by itself. It waits for Enter and says why. Setting `approvalMode` to `auto-review` in `~/.cursor/cli-config.json` lets it start by itself.
+- **Codex with your own model provider** reports that it is not logged in, so an automatic handoff skips it. Picking it by hand works.
 - **New folders:** the tools ask whether to trust a folder the first time. An automatic handoff waits there for your answer.
 - **The conversation goes to the other tool's provider,** tool output and any secrets the session saw included. The file is written to `~/.local/state/dsh-outage-handoff`, readable only by you, and deleted after 7 days, the next time DSH starts or hands off a session.
 - Tool results are included, but model reasoning, images and subagent conversations are not.
