@@ -7,6 +7,10 @@ import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
 import { customTool, TOOLS } from '../src/tools.js'
 
+// The tools' logs go to the temp folder; keep them out of the real one.
+process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'handoff-tmp-'))
+process.on('exit', () => rmSync(process.env.TMPDIR, { recursive: true, force: true }))
+
 const session = { id: 's1', header: {} }
 const failTurn = { type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } }
 

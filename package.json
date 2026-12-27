@@ -1,6 +1,6 @@
 {
   "name": "dsh-outage-handoff",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Continue a DeepSeek Harness session in Claude Code, Cursor, Codex or another CLI when your model provider is down or out of budget, by hand or automatically.",
   "type": "module",
   "main": "src/index.js",

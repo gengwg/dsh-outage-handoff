@@ -26,6 +26,14 @@ test('messages DSH had not read are the newest part of the conversation', (t) =>
   assert.equal(text, '# hello\n\n## Sent by the user, not yet read by DSH\n\n> stop,\n> do B instead\n\n> then C\n')
 })
 
+test('what another tool did meanwhile comes after the conversation and before unread messages', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'handoff-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const dir = createRecord(root)
+  writeConversation(dir, '# hello\n', ['then C'], 'Claude Code did B')
+  assert.match(readFileSync(join(dir, 'conversation.md'), 'utf8'), /^# hello\n\n## After DSH stopped\n\nClaude Code did B\n\n## Sent by the user/)
+})
+
 test('only our own records older than a week are removed', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   t.after(() => rmSync(root, { recursive: true }))

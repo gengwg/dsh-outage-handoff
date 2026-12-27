@@ -1,5 +1,6 @@
 import { userTexts } from './dsh.js'
-import { createRecord, handoffPrompt, readEvents, recordRoot, removeOldRecords, writeConversation } from './record.js'
+import { createHandBack } from './handback.js'
+import { createLog, createRecord, handoffPrompt, readEvents, recordRoot, removeOldRecords, updateHandoff, writeConversation } from './record.js'
 import { findExecutable, TOOLS, unavailableReason as checkTool } from './tools.js'
 
 export class HandoffError extends Error {
@@ -17,7 +18,7 @@ const LAUNCH_MS = 10_000
  * tool, so a chain visits each tool once and then stops.
  */
 export function createHandoffs({
-  dsh, failures, settings, log, root = recordRoot(), pollMs = 1500, launchMs = LAUNCH_MS,
+  dsh, failures, settings, log, root = recordRoot(), handBack = createHandBack({ root }), pollMs = 1500, launchMs = LAUNCH_MS,
   tools = () => TOOLS, unavailableReason = (_id, tool) => checkTool(tool), isUnguarded = (_id, tool) => tool.unguarded(),
   findTool = (id) => findExecutable(tools()[id].executable), isInstalled = (id) => tools()[id].custom || findTool(id) !== undefined,
 }) {
@@ -90,10 +91,12 @@ export function createHandoffs({
     const submit = reviewed && !unguarded && !custom
     removeOldRecords(root)
     const dir = createRecord(root)
+    const toolLog = createLog()
+    updateHandoff(dir, { sessionId, label, log: toolLog, at: Date.now() })
     // DSH keeps working until the terminal is ready, so a failure here costs nothing.
     const terminal = await dsh.openTerminal(agent, {
       title: label,
-      env: { ...env(dir), DSH_HANDOFF_DIR: dir, DSH_HANDOFF_PROMPT: handoffPrompt({ dir, reason, previous }) },
+      env: { ...env(dir, toolLog), DSH_HANDOFF_DIR: dir, DSH_HANDOFF_LOG: toolLog, DSH_HANDOFF_PROMPT: handoffPrompt({ dir, log: toolLog, reason, previous }) },
     }, lifetime.signal)
     const failure = failures.ready(sessionId)
     let queued
@@ -109,7 +112,7 @@ export function createHandoffs({
       checkWanted()
       attempt.stopped = true
       queued = await moving(attempt, () => dsh.stop(agent))
-      writeConversation(dir, await dsh.transcript(sessionId), userTexts(queued))
+      writeConversation(dir, await dsh.transcript(sessionId), userTexts(queued), handBack.summary(sessionId))
       checkWanted()
       // A tool still at work goes first, or both would edit the same files. One that
       // has finished its answer or failed keeps its tab, so the text can still be read.
@@ -129,6 +132,7 @@ export function createHandoffs({
       }
       throw error
     }
+    if (submit) updateHandoff(dir, { started: true })
     tried.add(tool)
     failures.forget(sessionId)
     active.set(sessionId, {
@@ -152,6 +156,7 @@ export function createHandoffs({
     if (active.get(sessionId) !== handoff) return
     if (state === 'closed') { active.delete(sessionId); return }
     if (state === 'tool') {
+      if (!handoff.seen) updateHandoff(handoff.dir, { started: true })
       handoff.seen = true
       if (['waiting', 'ended'].includes(handoff.phase)) handoff.phase = 'running'
     } else if (handoff.phase === 'running' && (handoff.seen || Date.now() - handoff.typedAt > launchMs)) {

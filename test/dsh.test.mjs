@@ -11,6 +11,10 @@ import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
 import { customTool } from '../src/tools.js'
 
+// The tools' logs go to the temp folder; keep them out of the real one.
+process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'handoff-tmp-'))
+process.on('exit', () => rmSync(process.env.TMPDIR, { recursive: true, force: true }))
+
 // index.js builds its settings with DSH's schema library, which only DSH provides.
 registerHooks({
   resolve: (specifier, context, next) => (specifier === '@deepseek-ai/schemastery'
@@ -81,12 +85,12 @@ function setup(t, { failTyping = false } = {}) {
     dsh, failures, root, log: () => {}, settings: { automatic: () => true, order: () => ['claude'] },
     unavailableReason: async () => undefined, isUnguarded: () => false, findTool: () => '/bin/claude',
   })
-  listener = createListener({ dsh, failures, handoffs })
+  listener = createListener({ dsh, failures, handoffs, handBack: { delivered() {} } })
   t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
   const send = (item) => agent.inbox.append('next-turn', item)
   return {
     agent, terminal, handoffs, send, queue: () => texts(agent.inbox.nextTurn),
-    record: () => readFileSync(join(root, readdirSync(root)[0], 'conversation.md'), 'utf8'),
+    record: () => readFileSync(join(root, readdirSync(root).find((name) => /^handoff-[0-9a-f-]{36}$/.test(name)), 'conversation.md'), 'utf8'),
     fail: () => { agent.status = 'idle'; append('turn/end', { reason: { kind: 'error', error: { code: 'SERVER' } } }) },
   }
 }

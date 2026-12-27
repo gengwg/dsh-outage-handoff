@@ -20,8 +20,8 @@ const unlessInBackground = ({ type, command }) => ({
 })
 // Neither tool gets --add-dir: both ask whether to trust that folder, and it is
 // a new one on every handoff. The Read rule also allows less.
-const claudeSettings = (dir) => JSON.stringify({
-  permissions: { allow: [`Read(/${dir}/**)`] },
+const claudeSettings = (dir, log) => JSON.stringify({
+  permissions: { allow: [`Read(/${dir}/**)`, `Edit(/${log})`] },
   hooks: {
     UserPromptSubmit: [{ hooks: [append('busy')] }],
     Stop: [{ hooks: [unlessInBackground(append('idle'))] }],
@@ -50,7 +50,7 @@ export const TOOLS = {
     executable: 'claude',
     status: ['auth', 'status'],
     signedOut: (stdout) => JSON.parse(stdout).loggedIn === false,
-    env: (dir) => ({ DSH_HANDOFF_SETTINGS: claudeSettings(dir) }),
+    env: (dir, log) => ({ DSH_HANDOFF_SETTINGS: claudeSettings(dir, log) }),
     unguarded: () => false,
     command: ({ path, reviewed }) =>
       `${quote(path)} --settings "$DSH_HANDOFF_SETTINGS" --permission-mode ${reviewed ? 'auto' : 'default'} "$DSH_HANDOFF_PROMPT"`,
