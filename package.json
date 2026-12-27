@@ -1,0 +1,70 @@
+{
+  "name": "dsh-outage-handoff",
+  "version": "0.1.0",
+  "description": "Continue a DeepSeek Harness session in Claude Code or Cursor when your model provider is down or out of budget, by hand or automatically.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "client.js",
+    "cordis.patch.yml"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "claude-code",
+    "cursor",
+    "failover",
+    "handoff"
+  ],
+  "author": "gengwg (https://github.com/gengwg)",
+  "homepage": "https://github.com/gengwg/dsh-outage-handoff#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gengwg/dsh-outage-handoff.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gengwg/dsh-outage-handoff/issues"
+  },
+  "engines": {
+    "node": ">=22.18",
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-session-log-export": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-session-log-export": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}
