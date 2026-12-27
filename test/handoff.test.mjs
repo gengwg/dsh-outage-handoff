@@ -5,23 +5,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
+import { customTool, TOOLS } from '../src/tools.js'
 
 const session = { id: 's1', header: {} }
 const failTurn = { type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } }
 
 const queuedMessage = { source: { kind: 'user' }, content: [{ type: 'text', text: 'do B instead' }] }
 
-function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, unavailable = {}, unguarded = [], queued = [], during = {} } = {}) {
+function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, writable = true, unavailable = {}, unguarded = [], missing = [], custom, queued = [], during = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   const terminals = []
   const steps = []
-  const options = { automatic }
+  const options = { automatic, custom }
   const failures = createFailureTracker({ outageMs: () => 180_000 })
   const step = async (name) => { steps.push(name); await during[name]?.() }
   const dsh = {
     agent: async (id) => ({ id, session: { id, header: { origin: id === 'child' ? 'subagent' : undefined } } }),
     isDelegated: (agent) => agent.session.header.origin !== undefined,
     startsUnprompted: () => reviewed,
+    mayWrite: () => writable,
     // Like DSH, stopping a turn logs its end, which clears the failure.
     stop: async () => { await step('stop'); failures.observe(session, { type: 'turn/end', data: { reason: { kind: 'aborted' } } }); return queued },
     requeue: (_agent, messages) => { steps.push(`requeue ${messages.length}`) },
@@ -45,6 +47,8 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
     unavailableReason: async (id) => { await during.check?.(); return unavailable[id] },
     isUnguarded: (id) => unguarded.includes(id),
     findTool: (id) => `/bin/${id}`,
+    isInstalled: (id) => !missing.includes(id),
+    tools: () => (options.custom ? { ...TOOLS, custom: customTool(options.custom) } : TOOLS),
   })
   t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
   return {
@@ -72,7 +76,7 @@ test('DSH works until the terminal is ready, then stops before the tool starts',
   assert.equal(title, 'Claude Code')
   assert.equal(submit, true)
   assert.equal(readFileSync(join(env.DSH_HANDOFF_DIR, 'conversation.md'), 'utf8'), '# conversation\n\n## Sent by the user, not yet read by DSH\n\n> do B instead\n')
-  assert.deepEqual(s.handoffs.view('s1'), { kind: 'handoff', tool: 'claude', phase: 'running', unguarded: false, failure: null, next: 'cursor' })
+  assert.deepEqual(s.handoffs.view('s1'), { kind: 'handoff', tool: 'claude', label: 'Claude Code', phase: 'running', unguarded: false, failure: null, next: 'cursor' })
 })
 
 test('other access modes leave the command waiting for Enter', async (t) => {
@@ -183,6 +187,81 @@ test('the order setting decides, and ignores unknown or repeated tools', async (
   const offer = s.handoffs.view('s1')
   assert.deepEqual(offer.tools, ['cursor'])
   assert.equal(offer.next, 'cursor')
+})
+
+test('only installed tools are offered, or all of them when there are none', async (t) => {
+  const some = setup(t, { order: ['claude', 'codex', 'cursor'], missing: ['claude', 'codex'] })
+  some.fail()
+  assert.deepEqual([some.handoffs.view('s1').tools, some.handoffs.view('s1').next], [['cursor'], 'cursor'])
+  assert.deepEqual(some.handoffs.tools().filter((tool) => tool.pickable), [{ id: 'cursor', label: 'Cursor', pickable: true }])
+  await some.handoffs.startByHand('s1', 'cursor')
+  assert.equal(some.handoffs.view('s1').next, null, 'nothing installed is left to switch to')
+
+  const none = setup(t, { missing: ['claude', 'cursor', 'codex'] })
+  assert.deepEqual(none.handoffs.tools().filter((tool) => tool.pickable).map(({ id }) => id), ['claude', 'cursor', 'codex'])
+  none.fail()
+  assert.equal(none.handoffs.view('s1').automatic, false, 'a countdown to nothing')
+})
+
+test('an installed tool outside the order is offered when none in it is, but never started by itself', async (t) => {
+  const s = setup(t, { missing: ['claude', 'cursor', 'codex'], custom: { command: 'agent' } })
+  s.fail()
+  const { tools, automatic, next } = s.handoffs.view('s1')
+  assert.deepEqual([tools, automatic, next], [['custom'], false, null])
+
+  const picked = setup(t, { order: ['codex'], missing: ['codex'] })
+  await picked.handoffs.startByHand('s1', 'claude')
+  assert.equal(picked.handoffs.view('s1').next, null)
+})
+
+test('a signed-out tool is refused by hand, except Codex, which may not need a login', async (t) => {
+  const s = setup(t, { unavailable: { claude: 'signed-out', codex: 'signed-out' } })
+  await assert.rejects(s.handoffs.startByHand('s1', 'claude'), code('signed-out'))
+  await s.handoffs.startByHand('s1', 'codex')
+  assert.equal(s.terminals[0].title, 'Codex')
+})
+
+test('Codex may not write where DSH could not', async (t) => {
+  for (const [writable, sandbox] of [[true, 'workspace-write'], [false, 'read-only']]) {
+    const s = setup(t, { reviewed: false, writable })
+    await s.handoffs.startByHand('s1', 'codex')
+    assert.match(s.terminals[0].command, new RegExp(` --sandbox ${sandbox} `))
+  }
+})
+
+test('a changed custom command replaces the old one, and a cleared one is refused', async (t) => {
+  const s = setup(t, { custom: { name: 'One', command: 'one' } })
+  await s.handoffs.startByHand('s1', 'custom')
+  s.terminals[0].current = 'tool'
+  await assert.rejects(s.handoffs.startByHand('s1', 'custom'), code('working'))
+  s.options.custom = { name: 'Two', command: 'two' }
+  await s.handoffs.startByHand('s1', 'custom')
+  assert.deepEqual([s.terminals[0].current, s.terminals[1].title], ['closed', 'Two'])
+
+  const cleared = setup(t, { custom: { command: 'one' } })
+  const starting = cleared.handoffs.startByHand('s1', 'custom')
+  cleared.options.custom = undefined
+  await assert.rejects(starting, code('unknown-tool'))
+  assert.deepEqual(cleared.steps, [])
+
+  let late
+  late = setup(t, { custom: { command: 'one' }, during: { check: () => { late.options.custom = undefined } } })
+  await late.handoffs.startByHand('s1', 'custom')
+  assert.equal(late.terminals[0].command, 'one "$DSH_HANDOFF_PROMPT"', 'what the user picked')
+})
+
+test('a custom command waits for Enter even in Full access, and can be one of the tools', async (t) => {
+  const s = setup(t, { order: ['custom', 'claude'], custom: { name: 'My agent', command: 'agent run' } })
+  assert.deepEqual(s.handoffs.tools().at(-1), { id: 'custom', label: 'My agent', pickable: true })
+  s.fail()
+  await s.handoffs.startAutomatically('s1', s.handoffs.view('s1').failureId)
+  assert.deepEqual([s.terminals[0].title, s.terminals[0].command, s.terminals[0].submit], ['My agent', 'agent run "$DSH_HANDOFF_PROMPT"', false])
+  assert.deepEqual([s.handoffs.view('s1').label, s.handoffs.view('s1').phase], ['My agent', 'waiting'])
+
+  const unset = setup(t, { order: ['custom', 'claude'] })
+  unset.fail()
+  assert.deepEqual(unset.handoffs.view('s1').tools, ['claude'])
+  await assert.rejects(unset.handoffs.startByHand('s1', 'custom'), code('unknown-tool'))
 })
 
 test('subagent sessions are refused', async (t) => {

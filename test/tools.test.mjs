@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readEvents } from '../src/record.js'
-import { findExecutable, TOOLS, unavailableReason } from '../src/tools.js'
+import { customTool, findExecutable, TOOLS, unavailableReason } from '../src/tools.js'
 
 function fakeCli(t, name, script) {
   const bin = mkdtempSync(join(tmpdir(), 'handoff-bin-'))
@@ -46,6 +46,30 @@ test('reviewed sessions use the tool\'s own review mode and nothing ever skips c
   for (const tool of Object.values(TOOLS)) {
     for (const reviewed of [true, false]) assert.doesNotMatch(tool.command({ path, reviewed }), /bypass|dangerously|--force|--yolo|--trust/)
   }
+})
+
+test('Codex gets a sandbox and approvals spelled out, whatever its config says', () => {
+  const flags = (reviewed, writable) => TOOLS.codex.command({ path: '/bin/codex', reviewed, writable })
+  assert.equal(flags(true, true), '/bin/codex --approve-for-me "$DSH_HANDOFF_PROMPT"')
+  assert.equal(flags(false, true), '/bin/codex --sandbox workspace-write --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
+  assert.equal(flags(false, false), '/bin/codex --sandbox read-only --ask-for-approval on-request "$DSH_HANDOFF_PROMPT"')
+})
+
+test('a signed-out Codex is skipped', async (t) => {
+  const status = (script) => { const bin = fakeCli(t, 'codex', script); return unavailableReason(TOOLS.codex, { PATH: bin, HOME: bin }) }
+  assert.equal(await status('console.error("Not logged in"); process.exit(1)'), 'signed-out')
+  assert.equal(await status('console.error("Logged in using ChatGPT")'), undefined)
+  assert.equal(await status('console.error("error loading config"); process.exit(1)'), undefined)
+})
+
+test('a custom command gets the prompt last and can never press Enter itself', (t) => {
+  const bin = fakeCli(t, 'agent', echoArgs)
+  const tool = customTool({ name: ' My agent ', command: ' agent --interactive ' })
+  assert.equal(tool.label, 'My agent')
+  const env = { PATH: `${bin}:${process.env.PATH}`, DSH_HANDOFF_PROMPT: prompt }
+  assert.deepEqual(JSON.parse(execFileSync('sh', ['-c', tool.command({ reviewed: true })], { env, encoding: 'utf8' })), ['--interactive', prompt])
+  assert.equal(customTool({ command: 'agent run' }).label, 'agent')
+  for (const command of ['', '  ', 'agent\nrm x', 'a\rb', 'agent \x03 x']) assert.equal(customTool({ command }), undefined)
 })
 
 test('a Cursor set to run everything is recognized as unguarded', (t) => {
@@ -111,10 +135,10 @@ test('paths with spaces or quotes are still one word', (t) => {
 test('missing and signed-out tools are skipped; an unreadable status is not held against one', async (t) => {
   const none = { PATH: '/nonexistent', HOME: '/nonexistent' }
   // /usr/local/bin and Homebrew are always searched, so this only holds where neither has the CLI.
-  if (!findExecutable('claude', none)) assert.equal(await unavailableReason('claude', none), 'not-installed')
+  if (!findExecutable('claude', none)) assert.equal(await unavailableReason(TOOLS.claude, none), 'not-installed')
   const status = async (script) => {
     const bin = fakeCli(t, 'claude', script)
-    return unavailableReason('claude', { PATH: bin, HOME: bin })
+    return unavailableReason(TOOLS.claude, { PATH: bin, HOME: bin })
   }
   assert.equal(await status('console.log(JSON.stringify({ loggedIn: false })); process.exit(1)'), 'signed-out')
   assert.equal(await status('console.log(JSON.stringify({ loggedIn: true }))'), undefined)

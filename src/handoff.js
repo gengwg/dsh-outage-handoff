@@ -18,15 +18,24 @@ const LAUNCH_MS = 10_000
  */
 export function createHandoffs({
   dsh, failures, settings, log, root = recordRoot(), pollMs = 1500, launchMs = LAUNCH_MS,
-  unavailableReason = checkTool, isUnguarded = (id) => TOOLS[id].unguarded(), findTool = (id) => findExecutable(TOOLS[id].executable),
+  tools = () => TOOLS, unavailableReason = (_id, tool) => checkTool(tool), isUnguarded = (_id, tool) => tool.unguarded(),
+  findTool = (id) => findExecutable(tools()[id].executable), isInstalled = (id) => tools()[id].custom || findTool(id) !== undefined,
 }) {
   const active = new Map()
   const starting = new Map()
   const lifetime = new AbortController()
   removeOldRecords(root)
 
-  const order = () => [...new Set(settings.order())].filter((id) => id in TOOLS)
-  const nextTool = (tried = new Set()) => order().find((id) => !tried.has(id))
+  const order = () => [...new Set(settings.order())].filter((id) => Object.hasOwn(tools(), id))
+  const nextTool = (tried = new Set()) => order().find((id) => isInstalled(id) && !tried.has(id))
+  /** Tools to pick by hand. With none installed all are listed, so that picking one says what is missing. */
+  const pickable = () => {
+    const ids = Object.keys(tools())
+    const installed = ids.filter(isInstalled)
+    return installed.length > 0 ? installed : ids
+  }
+  /** The ones in the user's order, or whatever else is there when none of those is. */
+  const offered = () => { const ids = order().filter(isInstalled); return ids.length > 0 ? ids : pickable() }
   /** Another tool has this session's work. A command the user left unrun does not count once they are back in DSH. */
   const isWorking = (handoff) => handoff !== undefined
     && (handoff.phase === 'running' || (handoff.phase === 'waiting' && !handoff.returned))
@@ -40,11 +49,12 @@ export function createHandoffs({
   async function firstAvailable(tried) {
     const skipped = []
     for (const id of order()) {
-      if (tried.has(id)) continue
-      const why = await unavailableReason(id)
-      if (!why) return id
+      const definition = tools()[id]
+      if (tried.has(id) || !definition) continue
+      const why = await unavailableReason(id, definition)
+      if (!why) return { tool: id, definition }
       tried.add(id)
-      skipped.push(`${TOOLS[id].label} (${why.replace('-', ' ')})`)
+      skipped.push(`${definition.label} (${why.replace('-', ' ')})`)
     }
     throw new HandoffError('no-tool', skipped.join(', '))
   }
@@ -55,21 +65,29 @@ export function createHandoffs({
     try { return await move() } finally { attempt.moving = false }
   }
 
-  async function launch(sessionId, { tool, automatic, reason, failureId, tried, chained }, attempt) {
+  /** A tool's definition is read once: the user may change the custom command while this runs. */
+  async function choose(tool, tried) {
+    if (!tool) return firstAvailable(tried)
+    const definition = Object.hasOwn(tools(), tool) ? tools()[tool] : undefined
+    if (!definition) throw new HandoffError('unknown-tool')
+    const why = await unavailableReason(tool, definition)
+    if (why && !(why === 'signed-out' && definition.signInOptional)) throw new HandoffError(why, definition.label)
+    return { tool, definition }
+  }
+
+  async function launch(sessionId, { tool: wanted, automatic, reason, failureId, tried, chained }, attempt) {
     const agent = await dsh.agent(sessionId)
     if (dsh.isDelegated(agent)) throw new HandoffError('subagent')
-    if (tool) {
-      const why = await unavailableReason(tool)
-      if (why) throw new HandoffError(why, TOOLS[tool].label)
-    } else tool = await firstAvailable(tried)
-
-    const { label, env, command } = TOOLS[tool]
+    const { tool, definition } = await choose(wanted, tried)
+    const { label, env, custom } = definition
     const current = active.get(sessionId)
-    if (current?.tool === tool && isBusy(current) && await current.terminal.state() === 'tool') throw new HandoffError('working', label)
-    const previous = current && current.phase !== 'waiting' ? TOOLS[current.tool].label : undefined
+    const same = current?.tool === tool && (!custom || current.command === definition.command())
+    if (same && isBusy(current) && await current.terminal.state() === 'tool') throw new HandoffError('working', label)
+    const previous = current && current.phase !== 'waiting' ? current.label : undefined
     const reviewed = dsh.startsUnprompted(agent)
-    const unguarded = isUnguarded(tool)
-    const submit = reviewed && !unguarded
+    const unguarded = isUnguarded(tool, definition)
+    const command = definition.command({ path: custom ? undefined : findTool(tool), reviewed, writable: dsh.mayWrite(agent) })
+    const submit = reviewed && !unguarded && !custom
     removeOldRecords(root)
     const dir = createRecord(root)
     // DSH keeps working until the terminal is ready, so a failure here costs nothing.
@@ -100,7 +118,7 @@ export function createHandoffs({
         active.delete(sessionId)
         checkWanted()
       }
-      await terminal.type(command({ path: findTool(tool), reviewed }), { submit })
+      await terminal.type(command, { submit })
     } catch (error) {
       attempt.stopped = false
       try {
@@ -114,7 +132,7 @@ export function createHandoffs({
     tried.add(tool)
     failures.forget(sessionId)
     active.set(sessionId, {
-      tool, automatic, reason, failureId, tried, dir, terminal, unguarded,
+      tool, label, command, automatic, reason, failureId, tried, dir, terminal, unguarded,
       phase: submit ? 'running' : 'waiting', seen: false, typedAt: Date.now(),
       failure: undefined, hidden: false, returned: false, checking: false,
     })
@@ -145,7 +163,7 @@ export function createHandoffs({
     handoff.phase = 'failed'
     handoff.failure = failure
     handoff.hidden = false
-    log(`${TOOLS[handoff.tool].label} stopped in session ${sessionId}: ${failure}`)
+    log(`${handoff.label} stopped in session ${sessionId}: ${failure}`)
     // Work that may be partly done needs a person to decide; an untouched handoff can move on.
     if (!handoff.automatic || handoff.returned || !settings.automatic() || worked || !nextTool(handoff.tried)) return
     await start(sessionId, { ...handoff, tool: undefined, chained: true })
@@ -167,6 +185,12 @@ export function createHandoffs({
     settings.automatic() && !failure.attempted && !failure.dismissed && !isWorking(active.get(sessionId))
 
   return {
+    /** Every tool with its name, and whether the menu should list it. */
+    tools() {
+      const ids = pickable()
+      return Object.entries(tools()).map(([id, { label }]) => ({ id, label, pickable: ids.includes(id) }))
+    },
+
     /** What the session's notice should show, or null. */
     view(sessionId) {
       if (starting.has(sessionId)) return { kind: 'starting' }
@@ -175,20 +199,19 @@ export function createHandoffs({
         const next = nextTool() ?? null
         return {
           kind: 'offer', failureId: failure.id, reason: failure.reason, provider: failure.provider ?? null,
-          tools: order(), automatic: next !== null && mayStartAutomatically(sessionId, failure), next,
+          tools: offered(), automatic: next !== null && mayStartAutomatically(sessionId, failure), next,
         }
       }
       const handoff = active.get(sessionId)
       if (!handoff || handoff.hidden || handoff.returned) return null
       return {
-        kind: 'handoff', tool: handoff.tool, phase: handoff.phase, unguarded: handoff.unguarded,
+        kind: 'handoff', tool: handoff.tool, label: handoff.label, phase: handoff.phase, unguarded: handoff.unguarded,
         failure: handoff.failure ?? null, next: nextTool(handoff.tried) ?? null,
       }
     },
 
     /** The user picked a tool, from the menu or a notice. */
     async startByHand(sessionId, tool) {
-      if (!(tool in TOOLS)) throw new HandoffError('unknown-tool')
       const failure = failures.ready(sessionId)
       const current = failure ? undefined : active.get(sessionId)
       await start(sessionId, {

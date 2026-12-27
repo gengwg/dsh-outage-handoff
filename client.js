@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PATH = '/api/dsh-outage-handoff'
     const POLL_MS = 2000
     const COUNTDOWN_S = 15
-    const TOOLS = { claude: 'Claude Code', cursor: 'Cursor' }
+    const TOOLS = { claude: 'Claude Code', cursor: 'Cursor', codex: 'Codex' }
 
     const en = {
       'menu.start': 'Continue in {tool}',
@@ -38,12 +38,17 @@ window.__ModuleLoader__.load({
       'error.busy': 'A handoff is already starting.',
       'error.working': '{detail} already has this session. Carry on in its terminal tab, or close that tab to start over.',
       'error.interrupted': 'Handoff stopped, because you wrote to DSH.',
+      'error.unknown-tool': 'That tool is no longer set up.',
       'error.failed': 'Handoff failed: {detail}',
       'settings.automatic': 'Hand off automatically',
       'settings.automaticHint': 'When the model provider fails in the session you have open, continue in the first tool below after a 15-second notice. Auto review and Full access sessions start right away; others wait for Enter. DSH plugins that guard commands or approvals do not apply in the other tool, only its own checks do.',
       'settings.order': 'Tools, first to last',
       'settings.orderHint': 'The next tool is tried if the first is not installed or not signed in, or if Claude Code reports a used-up plan before it has changed anything. Untick a tool to leave it out.',
       'settings.up': 'Move {tool} up',
+      'settings.custom': 'Another command-line agent',
+      'settings.customName': 'Name',
+      'settings.customCommand': 'Command',
+      'settings.customHint': 'Any CLI that takes a prompt as its last argument, for example "copilot -i". DSH cannot tell what it does without asking, so it always waits for you to press Enter.',
       'settings.minutes': 'Minutes of retries before a provider counts as down',
       'settings.refused': 'DSH did not save that change.',
     }
@@ -73,12 +78,17 @@ window.__ModuleLoader__.load({
       'error.busy': '接力正在启动。',
       'error.working': '{detail} 已接手此会话。请在其终端标签页中继续，或关闭该标签页后重新开始。',
       'error.interrupted': '你向 DSH 发送了消息，接力已停止。',
+      'error.unknown-tool': '该工具已不再配置。',
       'error.failed': '接力失败：{detail}',
       'settings.automatic': '自动接力',
       'settings.automaticHint': '当前打开的会话因模型提供方故障而中断时，提示 15 秒后在下方第一个工具中继续。自动审查和完全访问的会话会立即开始，其他模式等待你按回车。DSH 中用于拦截命令或审批的插件在其他工具中不生效，只有该工具自身的检查有效。',
       'settings.order': '工具顺序',
       'settings.orderHint': '第一个工具未安装或未登录，或 Claude Code 在作出任何更改之前报告额度已用完时，会尝试下一个。取消勾选即可排除某个工具。',
       'settings.up': '上移 {tool}',
+      'settings.custom': '其他命令行智能体',
+      'settings.customName': '名称',
+      'settings.customCommand': '命令',
+      'settings.customHint': '任何以提示词作为最后一个参数的命令行工具，例如 "copilot -i"。DSH 无法判断它会不经询问执行哪些操作，因此始终等待你按回车。',
       'settings.minutes': '重试多少分钟后视为提供方故障',
       'settings.refused': 'DSH 未保存此更改。',
     }
@@ -106,20 +116,50 @@ window.__ModuleLoader__.load({
       form: { display: 'grid', gap: 20, padding: '8px 0 20px', maxWidth: 560, fontSize: 14, lineHeight: '22px' },
       row: { display: 'flex', alignItems: 'center', gap: 8 },
       hint: { margin: '4px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 13, lineHeight: '20px' },
+      text: { flex: '1 1 160px', minWidth: 0, padding: '3px 8px', font: 'inherit', color: 'inherit', background: 'transparent', borderRadius: 'var(--dsw-radius-md)', border: '0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.4))' },
       number: { width: 72, padding: '3px 8px', font: 'inherit', color: 'inherit', background: 'transparent', borderRadius: 'var(--dsw-radius-md)', border: '0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.4))' },
+    }
+
+    /** Saved when the field is left, so a half-typed command is never used. */
+    function TextField({ label, saved, disabled, onSave }) {
+      const [draft, setDraft] = React.useState(null)
+      return h('input', {
+        type: 'text', style: formStyles.text, 'aria-label': label, placeholder: label, disabled, spellCheck: false,
+        value: draft ?? saved, onChange: (event) => setDraft(event.target.value),
+        onBlur: async () => {
+          if (draft === null) return
+          // A pasted tab or line break would make DSH ignore the command.
+          const next = draft.replace(/[\x00-\x1f\x7f]+/g, ' ').trim()
+          // A refused text stays in the field, to be tried again.
+          if (next === saved || await onSave(next)) setDraft((now) => (now === draft ? null : now))
+        },
+      })
     }
 
     /** The plugin's card under Plugins. Every change is saved at once and applies without a restart. */
     function HandoffSettings({ form, t, view }) {
       const { value, writable } = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
       const [minutes, setMinutes] = React.useState(null)
-      const [refused, setRefused] = React.useState(false)
+      const [refused, setRefused] = React.useState([])
       if (view === 'summary' || !value) return null
       const save = (field, next) => {
-        form.set(field, next).then((accepted) => { setRefused(!accepted) }, () => { setRefused(true) })
+        const done = (accepted) => {
+          setRefused((fields) => [...fields.filter((other) => other !== field), ...(accepted ? [] : [field])])
+          return accepted
+        }
+        return form.set(field, next).then(done, () => done(false))
       }
       const order = value.order ?? []
-      const rows = [...order, ...Object.keys(TOOLS).filter((tool) => !order.includes(tool))]
+      const customName = value.customName ?? ''
+      const customCommand = value.customCommand ?? ''
+      const names = customCommand ? { ...TOOLS, custom: customName || customCommand.split(/\s/)[0] } : TOOLS
+      // A custom tool without a command keeps its place in the order but is not shown.
+      const shown = order.filter((tool) => tool in names)
+      const rows = [...shown, ...Object.keys(names).filter((tool) => !order.includes(tool))]
+      const moveUp = (tool) => {
+        const above = shown[shown.indexOf(tool) - 1]
+        save('order', order.map((id) => (id === tool ? above : id === above ? tool : id)))
+      }
       const saveMinutes = () => {
         const next = Number(minutes)
         if (minutes !== null && minutes.trim() !== '' && next >= 0 && next <= 1440) save('outageMinutes', next)
@@ -134,25 +174,31 @@ window.__ModuleLoader__.load({
         h('div', { role: 'group', 'aria-label': t('settings.order') },
           h('div', null, t('settings.order')),
           ...rows.map((tool) => {
-            const at = order.indexOf(tool)
+            const at = shown.indexOf(tool)
             return h('div', { key: tool, style: { ...formStyles.row, marginTop: 6 } },
               h('label', { style: { ...formStyles.row, minWidth: 140 } },
                 h('input', {
                   type: 'checkbox', checked: at !== -1, disabled: !writable,
                   onChange: (event) => save('order', event.target.checked ? [...order, tool] : order.filter((id) => id !== tool)),
-                }), TOOLS[tool]),
+                }), names[tool]),
               at > 0 && h('button', {
-                type: 'button', style: styles.button, disabled: !writable, 'aria-label': t('settings.up', { tool: TOOLS[tool] }),
-                onClick: () => save('order', order.with(at - 1, tool).with(at, order[at - 1])),
+                type: 'button', style: styles.button, disabled: !writable, 'aria-label': t('settings.up', { tool: names[tool] }),
+                onClick: () => moveUp(tool),
               }, '↑'))
           }),
           h('p', { style: formStyles.hint }, t('settings.orderHint'))),
+        h('div', { role: 'group', 'aria-label': t('settings.custom') },
+          h('div', null, t('settings.custom')),
+          h('div', { style: { ...formStyles.row, marginTop: 6 } },
+            h(TextField, { label: t('settings.customName'), saved: customName, disabled: !writable, onSave: (next) => save('customName', next) }),
+            h(TextField, { label: t('settings.customCommand'), saved: customCommand, disabled: !writable, onSave: (next) => save('customCommand', next) })),
+          h('p', { style: formStyles.hint }, t('settings.customHint'))),
         h('label', { style: formStyles.row },
           h('input', {
             type: 'number', min: 0, max: 1440, step: 'any', style: formStyles.number, disabled: !writable,
             value: minutes ?? String(value.outageMinutes ?? ''), onChange: (event) => setMinutes(event.target.value), onBlur: saveMinutes,
           }), t('settings.minutes')),
-        refused && h('p', { role: 'alert', style: formStyles.hint }, t('settings.refused')))
+        refused.length > 0 && h('p', { role: 'alert', style: formStyles.hint }, t('settings.refused')))
     }
 
     async function request(path, options) {
@@ -160,13 +206,22 @@ window.__ModuleLoader__.load({
       const response = await send(new URL(path, document.baseURI).href, options)
       const value = await response.json().catch(() => ({}))
       if (!response.ok) throw Object.assign(new Error(value.detail ?? `HTTP ${response.status}`), { code: value.error ?? 'failed' })
-      return value.notice ?? null
+      return value
     }
 
     /** Notices by session, shared by the menu and the dock so a menu click shows at once. */
     function createStore() {
       const notices = new Map()
       const listeners = new Set()
+      let tools = Object.entries(TOOLS).map(([id, label]) => ({ id, label, pickable: true }))
+      const ask = async (path, options) => {
+        const value = await request(path, options)
+        if (value.tools && JSON.stringify(value.tools) !== JSON.stringify(tools)) {
+          tools = value.tools
+          for (const listener of listeners) listener()
+        }
+        return value.notice ?? null
+      }
       const set = (sessionId, notice) => {
         // Polling returns an equal notice most of the time; keep the old object so nothing re-renders.
         if (JSON.stringify(notices.get(sessionId) ?? null) === JSON.stringify(notice)) return
@@ -176,9 +231,12 @@ window.__ModuleLoader__.load({
       return {
         subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
         get: (sessionId) => notices.get(sessionId) ?? null,
+        label: (id) => tools.find((tool) => tool.id === id)?.label ?? id,
+        /** As of the last poll, so the menu never waits for DSH. */
+        getSnapshot: () => tools,
         async poll(sessionId) {
           const before = notices.get(sessionId)
-          const notice = await request(`${PATH}?sessionId=${encodeURIComponent(sessionId)}`)
+          const notice = await ask(`${PATH}?sessionId=${encodeURIComponent(sessionId)}`)
           // An error stays until dismissed; a click that landed meanwhile wins.
           if (notices.get(sessionId) === before && before?.kind !== 'error') set(sessionId, notice)
         },
@@ -187,7 +245,7 @@ window.__ModuleLoader__.load({
           if (action.action === 'dismiss' && notices.get(sessionId)?.kind === 'error') { set(sessionId, null); return }
           if (action.action !== 'dismiss') set(sessionId, { kind: 'starting' })
           try {
-            set(sessionId, await request(PATH, {
+            set(sessionId, await ask(PATH, {
               method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, ...action }),
             }))
           } catch (error) {
@@ -235,7 +293,7 @@ window.__ModuleLoader__.load({
 
       const button = (key, label, action) => h('button', { key, type: 'button', style: styles.button, onClick: () => act(action) }, label)
       const dismiss = (label = t('action.dismiss')) => button('dismiss', label, { action: 'dismiss' })
-      const start = (tool, label = 'action.start') => button(tool, t(label, { tool: TOOLS[tool] }), { action: 'start', tool })
+      const start = (tool, label = 'action.start') => button(tool, t(label, { tool: store.label(tool) }), { action: 'start', tool })
       let text
       let buttons = []
       if (notice.kind === 'starting') text = t('starting')
@@ -245,11 +303,11 @@ window.__ModuleLoader__.load({
         buttons = [dismiss()]
       } else if (notice.kind === 'offer') {
         text = t(`offer.${notice.reason}`, { provider: notice.provider ?? t('provider.unknown') })
-        if (automatic) text += ` ${t('offer.countdown', { tool: TOOLS[notice.next], seconds: left })}`
+        if (automatic) text += ` ${t('offer.countdown', { tool: store.label(notice.next), seconds: left })}`
         buttons = [...notice.tools.map((tool) => start(tool)), dismiss(automatic ? t('action.cancel') : undefined)]
       } else {
-        text = t(`handoff.${notice.phase}`, { tool: TOOLS[notice.tool], failure: String(notice.failure).replaceAll('_', ' ') })
-        if (notice.phase === 'waiting' && notice.unguarded) text = `${t('handoff.unguarded', { tool: TOOLS[notice.tool] })} ${text}`
+        text = t(`handoff.${notice.phase}`, { tool: notice.label, failure: String(notice.failure).replaceAll('_', ' ') })
+        if (notice.phase === 'waiting' && notice.unguarded) text = `${t('handoff.unguarded', { tool: notice.label })} ${text}`
         buttons = [notice.next && start(notice.next, 'action.next'), dismiss()]
       }
       return h('div', { style: styles.dock, 'data-dsh-outage-handoff': notice.kind },
@@ -265,8 +323,8 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-outage-handoff: dictionaries')
         ctx.effect(() => ctx.contextMenus.register({
           id: 'dsh-outage-handoff', target: 'sessionHeader', order: 110,
-          observe: () => [ctx.locale],
-          resolve: ({ sessionId }) => Object.entries(TOOLS).map(([tool, label]) => ({
+          observe: () => [ctx.locale, store],
+          resolve: ({ sessionId }) => store.getSnapshot().filter(({ pickable }) => pickable).map(({ id: tool, label }) => ({
             id: tool, label: t('menu.start', { tool: label }), run: () => { void store.act(sessionId, { action: 'start', tool }) },
           })),
         }), 'dsh-outage-handoff: menu')

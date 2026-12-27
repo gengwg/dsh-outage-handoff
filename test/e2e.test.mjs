@@ -64,6 +64,7 @@ function startProvider() {
 const fakeCli = (name, home) => `#!${process.execPath}
 const fs = require('node:fs'), { execFileSync } = require('node:child_process')
 const args = process.argv.slice(2)
+if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0) }
 if (args[0] === 'auth' || args[0] === 'status') { console.log('{"loggedIn":true,"isAuthenticated":true}'); process.exit(0) }
 const dir = process.env.DSH_HANDOFF_DIR
 fs.appendFileSync(${JSON.stringify(join(home, `${name}.jsonl`))}, JSON.stringify({ args, cwd: process.cwd(), tty: process.stdin.isTTY, conversation: fs.readFileSync(dir + '/conversation.md', 'utf8') }) + '\\n')
@@ -162,7 +163,7 @@ before(async () => {
   work = join(home, 'project')
   const bin = join(home, 'bin')
   for (const dir of [work, bin]) mkdirSync(dir)
-  for (const name of ['claude', 'cursor-agent']) {
+  for (const name of ['claude', 'cursor-agent', 'codex', 'my-agent']) {
     writeFileSync(join(bin, name), fakeCli(name, home))
     chmodSync(join(bin, name), 0o755)
   }
@@ -195,7 +196,7 @@ after(async () => {
 
 /** Keep evidence when a step fails. */
 const step = (name, options, body) => test(name, { skip, timeout: 120_000 }, async (t) => {
-  for (const file of ['claude', 'cursor-agent']) rmSync(join(home, `${file}.jsonl`), { force: true })
+  for (const file of ['claude', 'cursor-agent', 'codex', 'my-agent']) rmSync(join(home, `${file}.jsonl`), { force: true })
   for (const marker of ['limit-claude', 'slow']) rmSync(join(home, marker), { force: true })
   writePatch(options)
   await startWeb()
@@ -320,6 +321,42 @@ step('the settings card applies without a restart and is saved', { plugin: {} },
   assert.match(await notice().innerText(), /Continuing in Cursor in/)
   await until('cursor', () => read('cursor-agent').length > 0, 30_000)
   assert.deepEqual(read('claude'), [])
+})
+
+step('Codex takes over by itself, and a custom command set in the card waits for Enter', { plugin: { automatic: true, order: ['codex'] } }, async () => {
+  await openSession('more tools')
+  await setAccess('danger-full-access')
+  provider.reply = { error: { status: 503, message: 'upstream unavailable' } }
+  await send('finish the codex task')
+  const [codex] = await until('codex', () => read('codex').length > 0 && read('codex'), 30_000)
+  assert.ok(codex.args.includes('--approve-for-me'))
+  assert.match(codex.args.at(-1), /conversation\.md/)
+  assert.match(codex.conversation, /finish the codex task/)
+  await until('the running notice', async () => /continues in Codex/.test(await notice().innerText()))
+
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await page.getByText('dsh-outage-handoff').first().click()
+  const card = page.locator('[data-dsh-outage-handoff-settings]')
+  await card.getByLabel('Name').fill('My agent')
+  await card.getByLabel('Command', { exact: true }).fill('my-agent --go')
+  await card.getByLabel('Name').click()
+  await card.getByLabel('My agent').waitFor()
+  await shot('settings-custom')
+  assert.match(readFileSync(join(home, '.dsh/profiles/handoff/cordis.patch.yml'), 'utf8'), /customCommand: my-agent --go/)
+
+  await page.locator('[data-row-key^="session:"]').first().click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Continue in Codex' }).waitFor()
+  await shot('menu')
+  await page.getByRole('menuitem', { name: 'Continue in My agent' }).click()
+  await until('the waiting notice', async () => /Press Enter in the My agent terminal tab/.test(await notice().innerText()))
+  await sleep(1500)
+  assert.deepEqual(read('my-agent'), [], 'nothing may run before Enter, even in Full access')
+  await page.locator('.xterm').last().click()
+  await page.keyboard.press('Enter')
+  const [custom] = await until('the custom tool', () => read('my-agent').length > 0 && read('my-agent'))
+  assert.equal(custom.args[0], '--go')
+  assert.match(custom.args.at(-1), /Codex was asked to continue it first/)
 })
 
 step('a background job cannot wake DSH beside the other tool, but the user can', { plugin: {} }, async () => {
