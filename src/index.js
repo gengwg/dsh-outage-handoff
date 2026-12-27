@@ -2,6 +2,7 @@ import z from '@deepseek-ai/schemastery'
 import { createDsh, isFromUser, missingApis } from './dsh.js'
 import { createFailureTracker } from './failures.js'
 import { createHandoffs, HandoffError } from './handoff.js'
+import { customTool, TOOLS } from './tools.js'
 
 export const name = 'dsh-outage-handoff'
 export const inject = ['connection', 'permissionPresets', 'sessionController', 'sessionQuery', 'terminalController', 'workingDirectory']
@@ -10,8 +11,12 @@ export const PATH = '/api/dsh-outage-handoff'
 export const Config = z.object({
   automatic: z.boolean().default(false)
     .description('Hand off by itself, after a 15-second notice, when the model provider fails in the open session.').volatile(),
-  order: z.array(z.union([z.const('claude'), z.const('cursor')])).default(['claude', 'cursor'])
+  order: z.array(z.union([z.const('claude'), z.const('cursor'), z.const('codex'), z.const('custom')])).default(['claude', 'cursor', 'codex'])
     .description('Tools to try, first to last. Remove one to never use it automatically.').volatile(),
+  customName: z.string().default('')
+    .description('Name of the custom tool, as shown in the menu.').volatile(),
+  customCommand: z.string().default('')
+    .description('Command of the custom tool. The prompt is added as its last argument, and it always waits for Enter.').volatile(),
   outageMinutes: z.number().min(0).max(1440).default(3)
     .description('How long retries may go on before a provider counts as down.').volatile(),
 })
@@ -22,10 +27,11 @@ const json = (value, status = 200) => Response.json(value, { status, headers: { 
 const validId = (value) => typeof value === 'string' && value.length > 0 && value.length <= 200
 
 export function createFetch(handoffs) {
+  const state = (sessionId) => json({ notice: handoffs.view(sessionId), tools: handoffs.tools() })
   return async (request) => {
     if (request.method === 'GET') {
       const sessionId = new URL(request.url).searchParams.get('sessionId')
-      return validId(sessionId) ? json({ notice: handoffs.view(sessionId) }) : json({ error: 'invalid-request' }, 400)
+      return validId(sessionId) ? state(sessionId) : json({ error: 'invalid-request' }, 400)
     }
     const body = await request.json().catch(() => undefined)
     if (!validId(body?.sessionId)) return json({ error: 'invalid-request' }, 400)
@@ -39,7 +45,7 @@ export function createFetch(handoffs) {
       log(`handoff failed: ${error.stack ?? error}`)
       return json({ error: 'failed', detail: error.message }, 500)
     }
-    return json({ notice: handoffs.view(body.sessionId) })
+    return state(body.sessionId)
   }
 }
 
@@ -70,6 +76,10 @@ export function apply(ctx, config) {
   const dsh = createDsh(ctx)
   const handoffs = createHandoffs({
     dsh, failures, log,
+    tools: () => {
+      const custom = customTool({ name: config.customName.get(), command: config.customCommand.get() })
+      return custom ? { ...TOOLS, custom } : TOOLS
+    },
     settings: { automatic: () => config.automatic.get(), order: () => config.order.get() },
   })
   ctx.on('session/event', createListener({ dsh, failures, handoffs }))

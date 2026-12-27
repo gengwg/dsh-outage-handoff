@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
+import { customTool, TOOLS } from '../src/tools.js'
 
 const session = { id: 's1', header: {} }
 const failTurn = { type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } }
 
 const queuedMessage = { source: { kind: 'user' }, content: [{ type: 'text', text: 'do B instead' }] }
 
-function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, unavailable = {}, unguarded = [], queued = [], during = {} } = {}) {
+function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = true, unavailable = {}, unguarded = [], missing = [], custom, queued = [], during = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   const terminals = []
   const steps = []
@@ -45,6 +46,8 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
     unavailableReason: async (id) => { await during.check?.(); return unavailable[id] },
     isUnguarded: (id) => unguarded.includes(id),
     findTool: (id) => `/bin/${id}`,
+    isInstalled: (id) => !missing.includes(id),
+    tools: () => (custom ? { ...TOOLS, custom: customTool(custom) } : TOOLS),
   })
   t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
   return {
@@ -72,7 +75,7 @@ test('DSH works until the terminal is ready, then stops before the tool starts',
   assert.equal(title, 'Claude Code')
   assert.equal(submit, true)
   assert.equal(readFileSync(join(env.DSH_HANDOFF_DIR, 'conversation.md'), 'utf8'), '# conversation\n\n## Sent by the user, not yet read by DSH\n\n> do B instead\n')
-  assert.deepEqual(s.handoffs.view('s1'), { kind: 'handoff', tool: 'claude', phase: 'running', unguarded: false, failure: null, next: 'cursor' })
+  assert.deepEqual(s.handoffs.view('s1'), { kind: 'handoff', tool: 'claude', label: 'Claude Code', phase: 'running', unguarded: false, failure: null, next: 'cursor' })
 })
 
 test('other access modes leave the command waiting for Enter', async (t) => {
@@ -183,6 +186,32 @@ test('the order setting decides, and ignores unknown or repeated tools', async (
   const offer = s.handoffs.view('s1')
   assert.deepEqual(offer.tools, ['cursor'])
   assert.equal(offer.next, 'cursor')
+})
+
+test('only installed tools are offered, or all of them when there are none', async (t) => {
+  const some = setup(t, { order: ['claude', 'codex', 'cursor'], missing: ['claude', 'codex'] })
+  some.fail()
+  assert.deepEqual([some.handoffs.view('s1').tools, some.handoffs.view('s1').next], [['cursor'], 'cursor'])
+  assert.deepEqual(some.handoffs.tools(), [{ id: 'cursor', label: 'Cursor' }])
+  await some.handoffs.startByHand('s1', 'cursor')
+  assert.equal(some.handoffs.view('s1').next, null, 'nothing installed is left to switch to')
+
+  const none = setup(t, { missing: ['claude', 'cursor', 'codex'] })
+  assert.deepEqual(none.handoffs.tools().map(({ id }) => id), ['claude', 'cursor', 'codex'])
+})
+
+test('a custom command waits for Enter even in Full access, and can be one of the tools', async (t) => {
+  const s = setup(t, { order: ['custom', 'claude'], custom: { name: 'My agent', command: 'agent run' } })
+  assert.deepEqual(s.handoffs.tools().at(-1), { id: 'custom', label: 'My agent' })
+  s.fail()
+  await s.handoffs.startAutomatically('s1', s.handoffs.view('s1').failureId)
+  assert.deepEqual([s.terminals[0].title, s.terminals[0].command, s.terminals[0].submit], ['My agent', 'agent run "$DSH_HANDOFF_PROMPT"', false])
+  assert.deepEqual([s.handoffs.view('s1').label, s.handoffs.view('s1').phase], ['My agent', 'waiting'])
+
+  const unset = setup(t, { order: ['custom', 'claude'] })
+  unset.fail()
+  assert.deepEqual(unset.handoffs.view('s1').tools, ['claude'])
+  await assert.rejects(unset.handoffs.startByHand('s1', 'custom'), code('unknown-tool'))
 })
 
 test('subagent sessions are refused', async (t) => {

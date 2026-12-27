@@ -49,7 +49,7 @@ export const TOOLS = {
     label: 'Claude Code',
     executable: 'claude',
     status: ['auth', 'status'],
-    signedOut: (status) => status.loggedIn === false,
+    signedOut: (stdout) => JSON.parse(stdout).loggedIn === false,
     env: (dir) => ({ DSH_HANDOFF_SETTINGS: claudeSettings(dir) }),
     unguarded: () => false,
     command: ({ path, reviewed }) =>
@@ -59,12 +59,37 @@ export const TOOLS = {
     label: 'Cursor',
     executable: 'cursor-agent',
     status: ['status', '--format', 'json'],
-    signedOut: (status) => status.isAuthenticated === false,
+    signedOut: (stdout) => JSON.parse(stdout).isAuthenticated === false,
     env: () => ({}),
     unguarded: (env = process.env) => cursorAsksNothing(env),
     command: ({ path, reviewed }) =>
       `${quote(path)}${reviewed ? ' --auto-review' : ''} "$DSH_HANDOFF_PROMPT"`,
   },
+  codex: {
+    label: 'Codex',
+    executable: 'codex',
+    status: ['login', 'status'],
+    signedOut: (stdout, stderr) => /^not logged in/im.test(`${stdout}\n${stderr}`),
+    env: () => ({}),
+    unguarded: () => false,
+    // Spelled out in both modes, so a config.toml that skips approvals does not apply here.
+    command: ({ path, reviewed }) =>
+      `${quote(path)} --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=${reviewed ? 'auto_review' : 'user'} "$DSH_HANDOFF_PROMPT"`,
+  },
+}
+
+/**
+ * A command from the settings, for any other CLI that takes a prompt as its last
+ * argument. What it does without asking is unknown, so it always waits for Enter;
+ * a control character could press Enter for the user, so such a command is ignored.
+ */
+export function customTool({ name = '', command = '' }) {
+  const line = command.trim()
+  if (line === '' || /[\x00-\x1f\x7f]/.test(line)) return undefined
+  return {
+    label: name.trim().slice(0, 60) || line.split(/\s/)[0], custom: true,
+    env: () => ({}), unguarded: () => false, command: () => `${line} "$DSH_HANDOFF_PROMPT"`,
+  }
 }
 
 /** Install locations a desktop app's PATH often lacks but a login shell has. */
@@ -89,17 +114,17 @@ export function findExecutable(name, env = process.env) {
 
 function run(path, args, env) {
   return new Promise((resolve) => {
-    execFile(path, args, { env, timeout: 10_000, maxBuffer: 256 * 1024 }, (_error, stdout) => resolve(stdout))
+    execFile(path, args, { env, timeout: 10_000, maxBuffer: 256 * 1024 }, (_error, stdout, stderr) => resolve([stdout, stderr]))
   })
 }
 
 /** Why a tool cannot take over, or undefined. An unreadable status is not held against it. */
-export async function unavailableReason(id, env = process.env) {
-  const tool = TOOLS[id]
+export async function unavailableReason(tool, env = process.env) {
+  if (tool.custom) return undefined
   const path = findExecutable(tool.executable, env)
   if (!path) return 'not-installed'
   try {
-    if (tool.signedOut(JSON.parse(await run(path, tool.status, env)))) return 'signed-out'
+    if (tool.signedOut(...await run(path, tool.status, env))) return 'signed-out'
   } catch { /* older CLI or slow network: let the tool say so itself */ }
   return undefined
 }
