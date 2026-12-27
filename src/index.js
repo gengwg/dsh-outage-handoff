@@ -1,0 +1,84 @@
+import z from '@deepseek-ai/schemastery'
+import { createDsh, isFromUser, missingApis } from './dsh.js'
+import { createFailureTracker } from './failures.js'
+import { createHandoffs, HandoffError } from './handoff.js'
+
+export const name = 'dsh-outage-handoff'
+export const inject = ['connection', 'permissionPresets', 'sessionController', 'sessionQuery', 'terminalController', 'workingDirectory']
+export const PATH = '/api/dsh-outage-handoff'
+
+export const Config = z.object({
+  automatic: z.boolean().default(false)
+    .description('Hand off by itself, after a 15-second notice, when the model provider fails in the open session.').volatile(),
+  order: z.array(z.union([z.const('claude'), z.const('cursor')])).default(['claude', 'cursor'])
+    .description('Tools to try, first to last. Remove one to never use it automatically.').volatile(),
+  outageMinutes: z.number().min(0).max(1440).default(3)
+    .description('How long retries may go on before a provider counts as down.').volatile(),
+})
+
+// Written with console.error because ctx.logger lines do not reach the log file under `dsh web`.
+const log = (message) => console.error(`[${name}] ${message}`)
+const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
+const validId = (value) => typeof value === 'string' && value.length > 0 && value.length <= 200
+
+export function createFetch(handoffs) {
+  return async (request) => {
+    if (request.method === 'GET') {
+      const sessionId = new URL(request.url).searchParams.get('sessionId')
+      return validId(sessionId) ? json({ notice: handoffs.view(sessionId) }) : json({ error: 'invalid-request' }, 400)
+    }
+    const body = await request.json().catch(() => undefined)
+    if (!validId(body?.sessionId)) return json({ error: 'invalid-request' }, 400)
+    try {
+      if (body.action === 'start') await handoffs.startByHand(body.sessionId, body.tool)
+      else if (body.action === 'automatic') await handoffs.startAutomatically(body.sessionId, body.failureId)
+      else if (body.action === 'dismiss') handoffs.dismiss(body.sessionId)
+      else return json({ error: 'invalid-request' }, 400)
+    } catch (error) {
+      if (error instanceof HandoffError) return json({ error: error.code, detail: error.message }, 409)
+      log(`handoff failed: ${error.stack ?? error}`)
+      return json({ error: 'failed', detail: error.message }, 500)
+    }
+    return json({ notice: handoffs.view(body.sessionId) })
+  }
+}
+
+export function createListener({ dsh, failures, handoffs }) {
+  return (session, event) => {
+    failures.observe(session, event)
+    // A queued message says who sent it before its turn starts.
+    if (event.type === 'agent/inbox/spliced' && event.data.inserted.some(isFromUser)) handoffs.userReturned(session.id)
+    else if (event.type === 'turn/start' && handoffs.hasWork(session.id)) {
+      dsh.agent(session.id).then((agent) => {
+        log(`stopped a turn DSH started by itself in session ${session.id}; another tool has the work`)
+        dsh.interrupt(agent)
+      }).catch((error) => log(`could not stop DSH: ${error.message}`))
+    }
+  }
+}
+
+export function apply(ctx, config) {
+  const missing = process.platform === 'win32' ? ['a POSIX shell'] : missingApis(ctx)
+  if (missing.length > 0) {
+    log(`turned off: this DSH version has no ${missing.join(', ')}`)
+    ctx.effect(() => ctx.connection.fetch.register({
+      path: PATH, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: async () => json({ error: 'unsupported' }, 501),
+    }), `${name}: route`)
+    return
+  }
+  const failures = createFailureTracker({ outageMs: () => config.outageMinutes.get() * 60_000 })
+  const dsh = createDsh(ctx)
+  const handoffs = createHandoffs({
+    dsh, failures, log,
+    settings: { automatic: () => config.automatic.get(), order: () => config.order.get() },
+  })
+  ctx.on('session/event', createListener({ dsh, failures, handoffs }))
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (frame.type === 'chunk') failures.responding(agent.session.id)
+  })
+  ctx.effect(() => () => handoffs.dispose(), `${name}: handoffs`)
+  // Exact connection routes accept only the signed-in owner of this DSH.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PATH, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: createFetch(handoffs),
+  }), `${name}: route`)
+}

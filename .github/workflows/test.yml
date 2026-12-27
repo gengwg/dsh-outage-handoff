@@ -1,0 +1,43 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so a new DSH that breaks the plugin fails a run before anyone upgrades.
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+
+  # The whole path in a real DSH, with a failing provider and stand-in CLIs.
+  dsh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.4.0-rc.1', latest, next]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install -g @deepseek-ai/dsh@${{ matrix.dsh }} pnpm@11 playwright-core
+      - run: |
+          root="$(npm root -g)"
+          echo "dsh $(node -p "require('$root/@deepseek-ai/dsh/package.json').version")"
+          DSH_BIN="$root/@deepseek-ai/dsh/lib/bin.js" PLAYWRIGHT_CORE="$root/playwright-core" CHROMIUM=/usr/bin/google-chrome npm test

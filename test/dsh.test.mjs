@@ -1,0 +1,127 @@
+// The adapter and event wiring against an agent that queues, claims, cancels
+// and logs the way DSH 0.4's agent loop does.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDsh } from '../src/dsh.js'
+import { createFailureTracker } from '../src/failures.js'
+import { createHandoffs } from '../src/handoff.js'
+
+// index.js builds its settings with DSH's schema library, which only DSH provides.
+registerHooks({
+  resolve: (specifier, context, next) => (specifier === '@deepseek-ai/schemastery'
+    ? { url: 'data:text/javascript,const z=new Proxy(()=>z,{get:()=>z});export default z', shortCircuit: true } : next(specifier, context)),
+})
+const { createListener } = await import('../src/index.js')
+
+const message = (text, kind = 'user') => ({ id: text, source: { kind }, content: [{ type: 'text', text }] })
+const texts = (messages) => messages.map(({ id }) => id)
+
+function setup(t, { failTyping = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'handoff-'))
+  const queues = { 'next-turn': [], 'next-step': [] }
+  const session = { id: 's1', header: {} }
+  let listener = () => {}
+  const append = (type, data) => listener(session, { type, data })
+  const splice = (target, start, count, inserted) => {
+    const removed = queues[target].splice(start, count, ...inserted)
+    append('agent/inbox/spliced', { target, start, inserted })
+    return removed
+  }
+  let claimed = []
+  const agent = {
+    id: 's1', session, status: 'idle', cancels: 0,
+    inbox: {
+      get nextTurn() { return queues['next-turn'] },
+      get nextStep() { return queues['next-step'] },
+      append: (target, item) => { splice(target, queues[target].length, 0, [item]) },
+      clear: () => { for (const target of ['next-step', 'next-turn']) if (queues[target].length > 0) splice(target, 0, queues[target].length, []) },
+    },
+    cancel(_cause, { keepInbox = false } = {}) {
+      agent.cancels += 1
+      if (!keepInbox) agent.inbox.clear()
+      if (agent.status === 'idle') return
+      agent.settled = Promise.resolve().then(() => {
+        if (keepInbox && claimed.length > 0) splice('next-turn', 0, 0, claimed)
+        claimed = []
+        agent.status = 'idle'
+        append('turn/end', { reason: { kind: 'aborted' } })
+      })
+    },
+    whenIdle: async () => { await agent.settled },
+    /** Start a turn; `unlogged` keeps its message claimed, as during compaction before the first step. */
+    begin({ unlogged = false } = {}) {
+      const items = splice('next-turn', 0, 1, [])
+      agent.status = 'running'
+      append('turn/start', { turn: 1 })
+      if (unlogged) claimed = items
+    },
+  }
+  const terminal = {
+    info: { state: 'running' }, revision: 1, pid: 1, typed: '', closed: false,
+    drain: async () => {}, read: () => ({ text: '$ ' }), release() {},
+    async write(data) { if (failTyping) throw new Error('user-control'); terminal.typed += data },
+    async close() { terminal.closed = true },
+    inspectForeground: async () => ({ processGroupId: 2 }),
+  }
+  const ctx = {
+    sessionController: { resolveAgent: async () => ({ agent }) },
+    permissionPresets: { current: () => 'auto' },
+    workingDirectory: { get: () => '/work' },
+    sessionQuery: { readSession: async () => ({ events: [] }) },
+    terminalController: { openForAgent: async () => terminal },
+  }
+  const dsh = createDsh(ctx, { loadFormatter: async () => ({ formatSessionMarkdown: () => '# record\n' }) })
+  const failures = createFailureTracker({ outageMs: () => 180_000 })
+  const handoffs = createHandoffs({
+    dsh, failures, root, log: () => {}, settings: { automatic: () => true, order: () => ['claude'] },
+    unavailableReason: async () => undefined, isUnguarded: () => false, findTool: () => '/bin/claude',
+  })
+  listener = createListener({ dsh, failures, handoffs })
+  t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
+  const send = (item) => agent.inbox.append('next-turn', item)
+  return {
+    agent, terminal, handoffs, send, queue: () => texts(agent.inbox.nextTurn),
+    record: () => readFileSync(join(root, readdirSync(root)[0], 'conversation.md'), 'utf8'),
+    fail: () => { agent.status = 'idle'; append('turn/end', { reason: { kind: 'error', error: { code: 'SERVER' } } }) },
+  }
+}
+
+test('queued messages move to the other tool and leave DSH', async (t) => {
+  const s = setup(t)
+  s.send(message('first')); s.agent.begin(); s.send(message('second')); s.send(message('job done', 'job'))
+  await s.handoffs.startByHand('s1', 'claude')
+  assert.match(s.record(), /not yet read by DSH\n\n> second\n$/, 'without what DSH queued itself')
+  assert.deepEqual(s.queue(), [])
+  assert.match(s.terminal.typed, /^\/bin\/claude .*\r$/)
+  assert.equal(s.handoffs.view('s1')?.phase, 'running', 'moving the messages must not look like the user coming back')
+})
+
+test('a message DSH had claimed but not started is not lost', async (t) => {
+  const s = setup(t)
+  s.send(message('only request')); s.agent.begin({ unlogged: true })
+  await s.handoffs.startByHand('s1', 'claude')
+  assert.match(s.record(), /> only request/)
+})
+
+test('a handoff that fails late gives the messages back and offers again', async (t) => {
+  const s = setup(t, { failTyping: true })
+  s.send(message('first')); s.agent.begin(); s.fail(); s.send(message('second'))
+  await assert.rejects(s.handoffs.startByHand('s1', 'claude'), /user-control/)
+  assert.deepEqual(s.queue(), ['second'])
+  assert.equal(s.handoffs.view('s1')?.kind, 'offer')
+  assert.equal(s.terminal.closed, true)
+})
+
+test('during a handoff, DSH may not start by itself, but the user and the Retry button may', async (t) => {
+  for (const [kind, stopped] of [['job', true], ['schedule', true], ['user', false], ['retry', false], ['user-question-reply', false]]) {
+    const s = setup(t)
+    await s.handoffs.startByHand('s1', 'claude')
+    s.send(message('wake', kind)); s.agent.begin()
+    for (let i = 0; i < 200 && (i === 0 || (stopped && !s.agent.cancels)); i += 1) await new Promise((resolve) => { setTimeout(resolve, 5) })
+    assert.equal(s.agent.cancels, stopped ? 1 : 0, kind)
+  }
+})
