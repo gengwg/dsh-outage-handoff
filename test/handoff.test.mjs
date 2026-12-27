@@ -7,6 +7,10 @@ import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
 import { customTool, TOOLS } from '../src/tools.js'
 
+// The tools' logs go to the temp folder; keep them out of the real one.
+process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'handoff-tmp-'))
+process.on('exit', () => rmSync(process.env.TMPDIR, { recursive: true, force: true }))
+
 const session = { id: 's1', header: {} }
 const failTurn = { type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } }
 
@@ -315,6 +319,19 @@ for (const when of ['terminal', 'transcript', 'type']) {
     assert.equal(s.handoffs.hasWork('s1'), false)
   })
 }
+
+test('a tool counts as started once it runs, not while its command waits', async (t) => {
+  const s = setup(t, { reviewed: false })
+  await s.handoffs.startByHand('s1', 'claude')
+  const { env } = s.terminals[0]
+  const facts = () => JSON.parse(readFileSync(join(env.DSH_HANDOFF_DIR, 'handoff.json'), 'utf8'))
+  await s.settle()
+  assert.deepEqual([facts().sessionId, facts().label, facts().log, facts().started], ['s1', 'Claude Code', env.DSH_HANDOFF_LOG, undefined])
+  assert.ok(env.DSH_HANDOFF_SETTINGS.includes(`Edit(/${env.DSH_HANDOFF_LOG})`))
+  assert.ok(env.DSH_HANDOFF_PROMPT.includes(env.DSH_HANDOFF_LOG))
+  s.terminals[0].current = 'tool'
+  await s.until(() => facts().started)
+})
 
 test('switching tools ends the one still at work first', async (t) => {
   const s = setup(t)

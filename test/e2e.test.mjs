@@ -68,6 +68,7 @@ if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exi
 if (args[0] === 'auth' || args[0] === 'status') { console.log('{"loggedIn":true,"isAuthenticated":true}'); process.exit(0) }
 const dir = process.env.DSH_HANDOFF_DIR
 fs.appendFileSync(${JSON.stringify(join(home, `${name}.jsonl`))}, JSON.stringify({ args, cwd: process.cwd(), tty: process.stdin.isTTY, conversation: fs.readFileSync(dir + '/conversation.md', 'utf8') }) + '\\n')
+fs.writeFileSync(process.env.DSH_HANDOFF_LOG, '- ${name} sent the release note\\n')
 console.log('FAKE ${name} RUNNING')
 fs.writeFileSync(${JSON.stringify(join(home, `${name}.pid`))}, String(process.pid))
 if (fs.existsSync(${JSON.stringify(join(home, `limit-${name}`))}) && args.includes('--settings')) {
@@ -162,7 +163,7 @@ before(async () => {
   home = mkdtempSync(join(tmpdir(), 'handoff-e2e-'))
   work = join(home, 'project')
   const bin = join(home, 'bin')
-  for (const dir of [work, bin]) mkdirSync(dir)
+  for (const dir of [work, bin, join(home, 'tmp')]) mkdirSync(dir)
   for (const name of ['claude', 'cursor-agent', 'codex', 'my-agent']) {
     writeFileSync(join(bin, name), fakeCli(name, home))
     chmodSync(join(bin, name), 0o755)
@@ -172,7 +173,7 @@ before(async () => {
   env = {
     PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, HOME: home, SHELL: process.env.E2E_SHELL ?? '/bin/bash', LANG: 'C.UTF-8',
     DSH_HOME: join(home, '.dsh'), XDG_STATE_HOME: join(home, 'state'), XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'),
-    MOCK_API_KEY: 'mock', DSH_TELEMETRY_DISABLED: '1',
+    TMPDIR: join(home, 'tmp'), MOCK_API_KEY: 'mock', DSH_TELEMETRY_DISABLED: '1',
   }
   provider = await startProvider()
   await dsh('handoff', '--from-default-profile', 'web', '--help')
@@ -305,6 +306,7 @@ step('the settings card applies without a restart and is saved', { plugin: {} },
   const card = page.locator('[data-dsh-outage-handoff-settings]')
   const automatic = card.getByLabel('Hand off automatically')
   assert.equal(await automatic.isChecked(), false, 'automatic handoff must be off by default')
+  assert.equal(await card.getByLabel('Codex').isChecked(), false, 'an update must not send conversations to a new vendor')
   await shot('settings')
   await automatic.click()
   await until('automatic to be on', () => automatic.isChecked())
@@ -357,6 +359,40 @@ step('Codex takes over by itself, and a custom command set in the card waits for
   const [custom] = await until('the custom tool', () => read('my-agent').length > 0 && read('my-agent'))
   assert.equal(custom.args[0], '--go')
   assert.match(custom.args.at(-1), /Codex was asked to continue it first/)
+})
+
+step('what the other tool did reaches DSH with the next message, once, also after a restart', { plugin: {} }, async () => {
+  await openSession('hand back')
+  await setAccess('danger-full-access')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Continue in Claude Code' }).click()
+  await until('claude', () => read('claude').length > 0)
+  await until('the running notice', async () => /continues in Claude Code/.test(await notice().innerText()))
+  await notice().getByRole('button', { name: 'Switch to Cursor' }).click()
+  const [cursor] = await until('cursor', () => read('cursor-agent').length > 0 && read('cursor-agent'))
+  assert.match(cursor.conversation, /Outside DSH[^]*claude sent the release note/)
+
+  await stopWeb()
+  await startWeb()
+  await page.getByText('Ungrouped', { exact: true }).click()
+  await page.locator('[data-row-key^="session:"]').last().click()
+  const requests = []
+  provider.reply = (body) => { requests.push(JSON.stringify(body.messages)); return { text: `ANSWER ${requests.length}` } }
+  await send('what is left?')
+  await page.getByText('ANSWER').first().waitFor()
+  const told = await until('the note', () => requests.find((messages) => messages.includes('what is left?')))
+  assert.match(told, /claude sent the release note/)
+  assert.match(told, /cursor-agent sent the release note/)
+  await shot('hand-back')
+  await sleep(1000)
+  await send('and now?')
+  const later = await until('the next request', () => requests.find((messages) => messages.includes('and now?')))
+  assert.equal(later.split('cursor-agent sent the release note').length, 2, 'told once')
+
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Continue in Codex' }).click()
+  const [codex] = await until('codex', () => read('codex').length > 0 && read('codex'))
+  assert.match(codex.conversation, /claude sent the release note[^]*cursor-agent sent the release note/, 'told to DSH before, and still needed here')
 })
 
 step('a background job cannot wake DSH beside the other tool, but the user can', { plugin: {} }, async () => {

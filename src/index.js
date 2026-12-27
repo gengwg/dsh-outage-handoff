@@ -1,7 +1,9 @@
 import z from '@deepseek-ai/schemastery'
 import { createDsh, isFromUser, missingApis } from './dsh.js'
 import { createFailureTracker } from './failures.js'
+import { createHandBack, NOTE_KIND } from './handback.js'
 import { createHandoffs, HandoffError } from './handoff.js'
+import { recordRoot } from './record.js'
 import { customTool, TOOLS } from './tools.js'
 
 export const name = 'dsh-outage-handoff'
@@ -11,8 +13,9 @@ export const PATH = '/api/dsh-outage-handoff'
 export const Config = z.object({
   automatic: z.boolean().default(false)
     .description('Hand off by itself, after a 15-second notice, when the model provider fails in the open session.').volatile(),
-  order: z.array(z.union([z.const('claude'), z.const('cursor'), z.const('codex'), z.const('custom')])).default(['claude', 'cursor', 'codex'])
-    .description('Tools to try, first to last. Remove one to never use it automatically.').volatile(),
+  order: z.array(z.union([z.const('claude'), z.const('cursor'), z.const('codex'), z.const('custom')])).default(['claude', 'cursor'])
+    // A tool gets the whole conversation, so an update never adds one here by itself.
+    .description('Tools to try, first to last. Only these are used automatically.').volatile(),
   customName: z.string().default('')
     .description('Name of the custom tool, as shown in the menu.').volatile(),
   customCommand: z.string().default('')
@@ -49,9 +52,10 @@ export function createFetch(handoffs) {
   }
 }
 
-export function createListener({ dsh, failures, handoffs }) {
+export function createListener({ dsh, failures, handoffs, handBack }) {
   return (session, event) => {
     failures.observe(session, event)
+    if (event.type === 'user/message' && event.data.source?.kind === NOTE_KIND) handBack.delivered(session.id)
     // A queued message says who sent it before its turn starts.
     if (event.type === 'agent/inbox/spliced' && event.data.inserted.some(isFromUser)) handoffs.userReturned(session.id)
     else if (event.type === 'turn/start' && handoffs.hasWork(session.id)) {
@@ -59,6 +63,21 @@ export function createListener({ dsh, failures, handoffs }) {
         log(`stopped a turn DSH started by itself in session ${session.id}; another tool has the work`)
         dsh.interrupt(agent)
       }).catch((error) => log(`could not stop DSH: ${error.message}`))
+    }
+  }
+}
+
+/** Adds what the other tool did to the first step that answers the user again. */
+export function createPreStep(handBack) {
+  return async ({ agent, signal }, next) => {
+    const decision = await next()
+    if (decision.kind === 'reject' || signal.aborted || !decision.messages.some(isFromUser)) return decision
+    try {
+      const message = handBack.message(agent.session.id)
+      return message ? { ...decision, messages: [...decision.messages, message] } : decision
+    } catch (error) {
+      log(`could not tell DSH what the other tool did: ${error.message}`)
+      return decision
     }
   }
 }
@@ -74,15 +93,18 @@ export function apply(ctx, config) {
   }
   const failures = createFailureTracker({ outageMs: () => config.outageMinutes.get() * 60_000 })
   const dsh = createDsh(ctx)
+  const root = recordRoot()
+  const handBack = createHandBack({ root })
   const handoffs = createHandoffs({
-    dsh, failures, log,
+    dsh, failures, log, root, handBack,
     tools: () => {
       const custom = customTool({ name: config.customName.get(), command: config.customCommand.get() })
       return custom ? { ...TOOLS, custom } : TOOLS
     },
     settings: { automatic: () => config.automatic.get(), order: () => config.order.get() },
   })
-  ctx.on('session/event', createListener({ dsh, failures, handoffs }))
+  ctx.on('session/event', createListener({ dsh, failures, handoffs, handBack }))
+  ctx.on('agent/pre-step', createPreStep(handBack))
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (frame.type === 'chunk') failures.responding(agent.session.id)
   })

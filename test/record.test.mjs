@@ -26,6 +26,14 @@ test('messages DSH had not read are the newest part of the conversation', (t) =>
   assert.equal(text, '# hello\n\n## Sent by the user, not yet read by DSH\n\n> stop,\n> do B instead\n\n> then C\n')
 })
 
+test('what another tool did meanwhile comes after the conversation and before unread messages', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'handoff-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const dir = createRecord(root)
+  writeConversation(dir, '# hello\n', ['then C'], 'Claude Code did B')
+  assert.match(readFileSync(join(dir, 'conversation.md'), 'utf8'), /^# hello\n\n## Outside DSH\n\nClaude Code did B\n\n## Sent by the user/)
+})
+
 test('only our own records older than a week are removed', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   t.after(() => rmSync(root, { recursive: true }))
@@ -53,6 +61,11 @@ test('hook reports are read back', (t) => {
   assert.equal(readEvents(root).idle, true)
   writeFileSync(join(root, 'events'), 'busy\nidle\nbusy\n')
   assert.equal(readEvents(root).idle, false)
+})
+
+test('the prompt asks for a log only when there is a place for one', () => {
+  assert.match(handoffPrompt({ dir: '/r', log: '/t/log.md' }), /Keep a log for DSH in \/t\/log\.md/)
+  assert.doesNotMatch(handoffPrompt({ dir: '/r' }), /log/)
 })
 
 test('the prompt says why, who tried before, and that the record is data', () => {
