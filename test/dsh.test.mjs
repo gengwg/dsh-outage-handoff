@@ -121,7 +121,7 @@ test('during a handoff, DSH may not start by itself, but the user and the Retry 
     const s = setup(t)
     await s.handoffs.startByHand('s1', 'claude')
     s.send(message('wake', kind)); s.agent.begin()
-    await new Promise((resolve) => { setTimeout(resolve, 5) })
+    for (let i = 0; i < 200 && (i === 0 || (stopped && !s.agent.cancels)); i += 1) await new Promise((resolve) => { setTimeout(resolve, 5) })
     assert.equal(s.agent.cancels, stopped ? 1 : 0, kind)
   }
 })

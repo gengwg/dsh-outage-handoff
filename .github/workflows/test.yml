@@ -1,6 +1,7 @@
 name: test
 on:
   push:
+    branches: [main]
   pull_request:
   # Weekly, so a new DSH that breaks the plugin fails a run before anyone upgrades.
   schedule:
@@ -11,6 +12,7 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       matrix:
         node: [22, 24]
@@ -24,6 +26,7 @@ jobs:
   # The whole path in a real DSH, with a failing provider and stand-in CLIs.
   dsh:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

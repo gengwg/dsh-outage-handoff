@@ -324,13 +324,16 @@ test('a new provider failure still tells the next tool who had the session', asy
   assert.match(s.terminals[1].env.DSH_HANDOFF_PROMPT, /Claude Code was asked to continue it first/)
 })
 
-for (const [what, stop] of [['a message to DSH', (s) => s.handoffs.userReturned('s1')], ['turning the plugin off', (s) => s.handoffs.dispose()]]) {
+for (const [what, stop, error] of [
+  ['a message to DSH', (s) => s.handoffs.userReturned('s1'), code('interrupted')],
+  ['turning the plugin off', (s) => s.handoffs.dispose(), /dsh-outage-handoff stopped/],
+]) {
   test(`${what} while the first tool is closing keeps the next one from starting`, async (t) => {
     let s
     s = setup(t, { during: { end: () => stop(s) } })
     await s.handoffs.startByHand('s1', 'claude')
     s.steps.length = 0
-    await assert.rejects(s.handoffs.startByHand('s1', 'cursor'))
+    await assert.rejects(s.handoffs.startByHand('s1', 'cursor'), error)
     assert.ok(!s.steps.includes('type'))
     assert.equal(s.steps.at(-1), 'close')
     assert.equal(s.handoffs.hasWork('s1'), false)
@@ -360,7 +363,7 @@ for (const [when, steps] of [['terminal', ['terminal', 'close']], ['transcript',
   test(`turning the plugin off at "${when}" starts nothing`, async (t) => {
     let s
     s = setup(t, { queued: [queuedMessage], during: { [when]: () => { s.handoffs.dispose() } } })
-    await assert.rejects(s.handoffs.startByHand('s1', 'claude'))
+    await assert.rejects(s.handoffs.startByHand('s1', 'claude'), /dsh-outage-handoff stopped/)
     assert.deepEqual(s.steps, steps)
   })
 }
