@@ -16,7 +16,7 @@ Needs DSH 0.4, Linux or macOS, and at least one of these, signed in: [Claude Cod
 dsh plugin --profile web add dsh-outage-handoff
 ```
 
-DSH installs a new release only 24 hours after it came out. To get it sooner, name the version: `dsh-outage-handoff@0.3.0`.
+DSH installs a new release only 24 hours after it came out. To get it sooner, name the version: `dsh-outage-handoff@0.4.0`.
 
 ## Use
 
