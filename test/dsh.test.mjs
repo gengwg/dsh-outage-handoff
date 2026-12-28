@@ -6,7 +6,7 @@ import { registerHooks } from 'node:module'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createDsh } from '../src/dsh.js'
+import { backgroundJobs, createDsh } from '../src/dsh.js'
 import { createFailureTracker } from '../src/failures.js'
 import { createHandoffs } from '../src/handoff.js'
 import { customTool } from '../src/tools.js'
@@ -25,7 +25,7 @@ const { createFetch, createListener } = await import('../src/index.js')
 const message = (text, kind = 'user') => ({ id: text, source: { kind }, content: [{ type: 'text', text }] })
 const texts = (messages) => messages.map(({ id }) => id)
 
-function setup(t, { failTyping = false } = {}) {
+function setup(t, { failTyping = false, events = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'handoff-'))
   const queues = { 'next-turn': [], 'next-step': [] }
   const session = { id: 's1', header: {} }
@@ -76,7 +76,7 @@ function setup(t, { failTyping = false } = {}) {
     sessionController: { resolveAgent: async () => ({ agent }) },
     permissionPresets: { current: () => 'auto' },
     workingDirectory: { get: () => '/work' },
-    sessionQuery: { readSession: async () => ({ events: [] }) },
+    sessionQuery: { readSession: async () => ({ events }) },
     terminalController: { openForAgent: async () => terminal },
   }
   const dsh = createDsh(ctx, { loadFormatter: async () => ({ formatSessionMarkdown: () => '# record\n' }) })
@@ -89,8 +89,8 @@ function setup(t, { failTyping = false } = {}) {
   t.after(() => { handoffs.dispose(); rmSync(root, { recursive: true }) })
   const send = (item) => agent.inbox.append('next-turn', item)
   return {
-    agent, terminal, handoffs, send, queue: () => texts(agent.inbox.nextTurn),
-    record: () => readFileSync(join(root, readdirSync(root).find((name) => /^handoff-[0-9a-f-]{36}$/.test(name)), 'conversation.md'), 'utf8'),
+    agent, terminal, handoffs, send, append, queue: () => texts(agent.inbox.nextTurn),
+    record: (file = 'conversation.md') => readFileSync(join(root, readdirSync(root).find((name) => /^handoff-[0-9a-f-]{36}$/.test(name)), file), 'utf8'),
     fail: () => { agent.status = 'idle'; append('turn/end', { reason: { kind: 'error', error: { code: 'SERVER' } } }) },
   }
 }
@@ -103,6 +103,35 @@ test('queued messages move to the other tool and leave DSH', async (t) => {
   assert.deepEqual(s.queue(), [])
   assert.match(s.terminal.typed, /^\/bin\/claude .*\r$/)
   assert.equal(s.handoffs.view('s1')?.phase, 'running', 'moving the messages must not look like the user coming back')
+})
+
+const started = (jobId, callId, owner = 's1') => ({ type: 'job/registered', data: { jobId, owner, kind: 'bash', label: `run ${jobId}\n--all`, startedAt: 0, toolCall: { callId, rootCallId: callId } } })
+const settled = (job, detail) => ({ type: 'job/settled', data: { ...job.data, finishedAt: 1000, status: 'completed', detail } })
+const answered = (toolCallId) => ({ type: 'tool/result', data: { message: { toolCallId } } })
+
+test('commands DSH waited for and jobs of another session are not background jobs', () => {
+  const [waited, done, open, inherited] = [started('j1', 'c1'), started('j2', 'c2'), started('j3', 'c3'), started('j4', 'c4', 's0')]
+  const jobs = backgroundJobs([inherited, waited, settled(waited), answered('c1'), done, answered('c2'), open, answered('c3'), settled(done)], 's1')
+  assert.deepEqual(jobs.map(({ jobId, status }) => [jobId, status]), [['j2', 'completed'], ['j3', undefined]])
+})
+
+test('the other tool can tell a finished job from one with an unknown outcome, also when it ends later', async (t) => {
+  const [done, open, later] = [started('j1', 'c1'), started('j2', 'c2'), started('j3', 'c3')]
+  const s = setup(t, { events: [done, answered('c1'), open, answered('c2'), settled(done, 'exit code: 3')] })
+  await s.handoffs.startByHand('s1', 'claude')
+  assert.match(s.record(), /## DSH background jobs[^]*jobs\.md/)
+  const before = '- j1 started 1970-01-01T00:00:00.000Z: run j1 --all\n- j1 ended 1970-01-01T00:00:01.000Z: completed (exit code: 3)\n- j2 started 1970-01-01T00:00:00.000Z: run j2 --all\n'
+  assert.equal(s.record('jobs.md'), before)
+  s.append('job/settled', settled(later).data)
+  assert.equal(s.record('jobs.md'), before, 'a job from after the handoff is not the tool\'s concern')
+  s.append('job/settled', settled(open).data)
+  assert.equal(s.record('jobs.md'), `${before}- j2 ended 1970-01-01T00:00:01.000Z: completed\n`)
+})
+
+test('without background jobs nothing is said about them', async (t) => {
+  const s = setup(t)
+  await s.handoffs.startByHand('s1', 'claude')
+  assert.doesNotMatch(s.record(), /background/)
 })
 
 test('a message DSH had claimed but not started is not lost', async (t) => {
@@ -139,7 +168,7 @@ test('with nothing replaced, only what is on this computer is listed, and a cust
     failures: createFailureTracker({ outageMs: () => 1 }),
     tools: () => ({ ghost: { label: 'Ghost', executable: 'no-such-agent-cli' }, custom: customTool({ name: 'Mine', command: 'mine' }) }),
     dsh: {
-      agent: async () => ({}), isDelegated: () => false, startsUnprompted: () => true, mayWrite: () => true, stop: async () => [], transcript: async () => '',
+      agent: async () => ({}), isDelegated: () => false, startsUnprompted: () => true, mayWrite: () => true, stop: async () => [], transcript: async () => ({ markdown: '', jobs: [] }),
       openTerminal: async () => ({ type: async (...args) => { typed.push(args) }, close: async () => {}, state: async () => 'shell' }),
     },
   })

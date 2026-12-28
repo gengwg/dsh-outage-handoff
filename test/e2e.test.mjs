@@ -398,10 +398,11 @@ step('what the other tool did reaches DSH with the next message, once, also afte
 step('a background job cannot wake DSH beside the other tool, but the user can', { plugin: {} }, async () => {
   await openSession('wake')
   await setAccess('danger-full-access')
-  let called = false
+  let calls = 0
   provider.reply = ({ tools }) => {
-    if (!tools || called) return { text: 'JOB STARTED' }
-    called = true
+    if (!tools || calls === 2) return { text: 'JOB STARTED' }
+    calls += 1
+    if (calls === 1) return { tool: { name: 'bash', args: { description: 'wait for this one', command: 'echo waited' } } }
     return { tool: { name: 'bash', args: { description: 'wait', command: `while [ ! -e ${join(home, 'finish')} ]; do sleep 0.2; done`, run_in_background: true } } }
   }
   await send('start a background job')
@@ -409,9 +410,12 @@ step('a background job cannot wake DSH beside the other tool, but the user can',
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Continue in Claude Code' }).click()
   await until('claude', () => read('claude').length > 0)
+  const jobs = read('claude')[0].conversation.match(/listed in (\S+jobs\.md),/)[1]
+  assert.match(readFileSync(jobs, 'utf8'), /^- bash-\w+ started [^\n]*sleep 0\.2[^\n]*\n$/, 'a command DSH waited for would be listed too if it counted')
   provider.reply = { text: 'DSH WOKE UP' }
   writeFileSync(join(home, 'finish'), '')
   await until('DSH to wake and be stopped', () => /stopped a turn DSH started by itself/.test(web.log))
+  await until('the end of the job to reach the other tool', () => /\n- bash-\w+ ended \S+: completed/.test(readFileSync(jobs, 'utf8')))
   await sleep(2000)
   assert.equal(await page.getByText('DSH WOKE UP').count(), 0)
   provider.reply = { text: 'HELLO AGAIN' }

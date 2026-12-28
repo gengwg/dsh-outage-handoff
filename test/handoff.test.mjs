@@ -31,7 +31,7 @@ function setup(t, { automatic = true, order = ['claude', 'cursor'], reviewed = t
     // Like DSH, stopping a turn logs its end, which clears the failure.
     stop: async () => { await step('stop'); failures.observe(session, { type: 'turn/end', data: { reason: { kind: 'aborted' } } }); return queued },
     requeue: (_agent, messages) => { steps.push(`requeue ${messages.length}`) },
-    transcript: async () => { await step('transcript'); return '# conversation\n' },
+    transcript: async () => { await step('transcript'); return { markdown: '# conversation\n', jobs: [] } },
     openTerminal: async (_agent, request) => {
       await step('terminal')
       const terminal = {

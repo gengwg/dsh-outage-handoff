@@ -54,7 +54,7 @@ Any CLI that starts an interactive session with a prompt as its last argument ca
 - **DSH learns what the other tool did only from its log.** The tool is asked to note each finished step in a file in your temp folder. When you write to DSH again, the log is added to your message, as information and not as instructions. A tool may forget a step, or have no permission to write the file, so check before repeating anything that sends or publishes. It is kept for 7 days after the last entry, but a reboot can clear the temp folder sooner.
 - **The conversation goes to the other tool's provider,** tool output and any secrets the session saw included. The file is written to `~/.local/state/dsh-outage-handoff`, readable only by you, and deleted after 7 days, the next time DSH starts or hands off a session.
 - Tool results are included, but model reasoning, images and subagent conversations are not.
-- Background jobs and subagents that DSH had already started may keep running, and can still change files.
+- Background jobs and subagents that DSH had already started may keep running, and can still change files. The other tool gets a list of the background jobs, and DSH adds a line to it when one ends. It is asked to check a job with no recorded end before repeating it, but nothing locks the files. Subagents are not on the list.
 
 ## How it notices a failure
 
