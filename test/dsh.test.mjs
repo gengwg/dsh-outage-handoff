@@ -90,7 +90,7 @@ function setup(t, { failTyping = false, events = [] } = {}) {
   const send = (item) => agent.inbox.append('next-turn', item)
   return {
     agent, terminal, handoffs, send, append, queue: () => texts(agent.inbox.nextTurn),
-    record: (file = 'conversation.md') => readFileSync(join(root, readdirSync(root).find((name) => /^handoff-[0-9a-f-]{36}$/.test(name)), file), 'utf8'),
+    record: (file = 'brief.md') => readFileSync(join(root, readdirSync(root).find((name) => /^handoff-[0-9a-f-]{36}$/.test(name)), file), 'utf8'),
     fail: () => { agent.status = 'idle'; append('turn/end', { reason: { kind: 'error', error: { code: 'SERVER' } } }) },
   }
 }

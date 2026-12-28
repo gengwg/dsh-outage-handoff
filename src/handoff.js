@@ -1,6 +1,6 @@
 import { userTexts } from './dsh.js'
 import { createHandBack } from './handback.js'
-import { createLog, createRecord, handoffPrompt, readEvents, recordJobEnd, recordRoot, removeOldRecords, updateHandoff, writeConversation, writeJobs } from './record.js'
+import { createLog, createRecord, handoffPrompt, readEvents, recordJobEnd, recordRoot, removeOldRecords, updateHandoff, writeConversation } from './record.js'
 import { findExecutable, TOOLS, unavailableReason as checkTool } from './tools.js'
 
 export class HandoffError extends Error {
@@ -112,9 +112,9 @@ export function createHandoffs({
       checkWanted()
       attempt.stopped = true
       queued = await moving(attempt, () => dsh.stop(agent))
-      const { markdown, jobs } = await dsh.transcript(sessionId)
+      const transcript = await dsh.transcript(sessionId)
       attempt.dir = dir
-      writeConversation(dir, markdown + writeJobs(dir, jobs), userTexts(queued), handBack.summary(sessionId))
+      writeConversation(dir, transcript, { queued: userTexts(queued), meanwhile: handBack.summary(sessionId) })
       checkWanted()
       // A tool still at work goes first, or both would edit the same files. One that
       // has finished its answer or failed keeps its tab, so the text can still be read.

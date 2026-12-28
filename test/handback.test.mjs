@@ -143,7 +143,7 @@ test('old logs are removed with their record, but not while they grow or when th
   const { dir, log } = s.handoff('Cursor', { lines: ['- a'] })
   const past = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000)
   const age = ({ dir }) => updateHandoff(dir, { at: past.getTime() })
-  writeConversation(dir, 'secret')
+  writeConversation(dir, { markdown: 'secret' })
   removeOldRecords(s.root)
   assert.ok(existsSync(join(dir, 'conversation.md')), 'not old yet')
   age({ dir })

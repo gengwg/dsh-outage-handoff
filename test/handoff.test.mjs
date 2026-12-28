@@ -79,7 +79,8 @@ test('DSH works until the terminal is ready, then stops before the tool starts',
   assert.match(command, /^\/bin\/claude /)
   assert.equal(title, 'Claude Code')
   assert.equal(submit, true)
-  assert.equal(readFileSync(join(env.DSH_HANDOFF_DIR, 'conversation.md'), 'utf8'), '# conversation\n\n## Sent by the user, not yet read by DSH\n\n> do B instead\n')
+  assert.equal(readFileSync(join(env.DSH_HANDOFF_DIR, 'conversation.md'), 'utf8'), '# conversation\n')
+  assert.match(readFileSync(join(env.DSH_HANDOFF_DIR, 'brief.md'), 'utf8'), /## Sent by the user, not yet read by DSH\n\n> do B instead\n$/)
   assert.deepEqual(s.handoffs.view('s1'), { kind: 'handoff', tool: 'claude', label: 'Claude Code', phase: 'running', unguarded: false, failure: null, next: 'cursor' })
 })
 

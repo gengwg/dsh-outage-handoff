@@ -77,7 +77,10 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
     async transcript(sessionId) {
       const { formatSessionMarkdown } = await loadFormatter()
       const { events } = await ctx.sessionQuery.readSession(sessionId)
-      return { markdown: formatSessionMarkdown(events), jobs: backgroundJobs(events, sessionId) }
+      let state
+      // An entry this does not understand costs the brief, not the handoff.
+      try { state = sessionState(events) } catch { /* the brief says so */ }
+      return { markdown: formatSessionMarkdown(events), state, jobs: backgroundJobs(events, sessionId) }
     },
 
     /**
@@ -109,6 +112,33 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
       }
     },
   }
+}
+
+const FAILED = /^\[exit code: (?!0\])\d+\]$/m
+const textOf = (content) => (Array.isArray(content) ? content : []).filter(({ type }) => type === 'text').map(({ text }) => text).join('\n').trim()
+
+/** Where a session stands, as plain text. Messages are picked the way DSH's own transcript picks them. */
+export function sessionState(events) {
+  const state = { requests: [], answer: '', summary: '', todos: [], failure: undefined }
+  const calls = new Map()
+  for (const { type, surfaceOp, data } of events) {
+    if (type === 'user/message' && surfaceOp === 'append' && data.source.kind === 'user') {
+      const text = textOf(data.content)
+      if (text !== '') state.requests.push(text)
+    } else if (type === 'assistant/message' && surfaceOp === 'append') state.answer = textOf(data.message.content) || state.answer
+    else if (type === 'compaction/summary') state.summary = textOf(data.summary)
+    else if (type === 'todo/write') state.todos = data.todos.map(({ content, status }) => `[${status}] ${content}`)
+    else if (type === 'tool/call') calls.set(data.callId, data)
+    else if (type === 'tool/result' && surfaceOp === 'append') {
+      const output = textOf(data.message.content)
+      // A command that ends with an error code is a normal result to DSH; the marker is near the end.
+      if (data.message.isError || FAILED.test(output.slice(-500))) {
+        const { name = 'unknown tool', arguments: args = '' } = calls.get(data.message.toolCallId) ?? {}
+        state.failure = { name, args, output, later: 0 }
+      } else if (state.failure) state.failure.later += 1
+    }
+  }
+  return state
 }
 
 /**
