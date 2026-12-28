@@ -67,7 +67,7 @@ const args = process.argv.slice(2)
 if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0) }
 if (args[0] === 'auth' || args[0] === 'status') { console.log('{"loggedIn":true,"isAuthenticated":true}'); process.exit(0) }
 const dir = process.env.DSH_HANDOFF_DIR
-fs.appendFileSync(${JSON.stringify(join(home, `${name}.jsonl`))}, JSON.stringify({ args, cwd: process.cwd(), tty: process.stdin.isTTY, conversation: fs.readFileSync(dir + '/conversation.md', 'utf8') }) + '\\n')
+fs.appendFileSync(${JSON.stringify(join(home, `${name}.jsonl`))}, JSON.stringify({ args, cwd: process.cwd(), tty: process.stdin.isTTY, conversation: fs.readFileSync(dir + '/conversation.md', 'utf8') + fs.readFileSync(dir + '/brief.md', 'utf8') }) + '\\n')
 fs.writeFileSync(process.env.DSH_HANDOFF_LOG, '- ${name} sent the release note\\n')
 console.log('FAKE ${name} RUNNING')
 fs.writeFileSync(${JSON.stringify(join(home, `${name}.pid`))}, String(process.pid))
@@ -332,7 +332,7 @@ step('Codex takes over by itself, and a custom command set in the card waits for
   await send('finish the codex task')
   const [codex] = await until('codex', () => read('codex').length > 0 && read('codex'), 30_000)
   assert.ok(codex.args.includes('--approve-for-me'))
-  assert.match(codex.args.at(-1), /conversation\.md/)
+  assert.match(codex.args.at(-1), /brief\.md/)
   assert.match(codex.conversation, /finish the codex task/)
   await until('the running notice', async () => /continues in Codex/.test(await notice().innerText()))
 

@@ -1,4 +1,5 @@
 // Every call into DSH lives here, so an API change upstream is a one-file fix.
+import { sessionState } from './brief.js'
 
 /** DSH APIs this plugin needs and the running version lacks. */
 export function missingApis(ctx) {
@@ -77,7 +78,7 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
     async transcript(sessionId) {
       const { formatSessionMarkdown } = await loadFormatter()
       const { events } = await ctx.sessionQuery.readSession(sessionId)
-      return { markdown: formatSessionMarkdown(events), jobs: backgroundJobs(events, sessionId) }
+      return { markdown: formatSessionMarkdown(events), state: sessionState(events), jobs: backgroundJobs(events, sessionId) }
     },
 
     /**

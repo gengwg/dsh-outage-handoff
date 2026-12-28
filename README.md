@@ -4,7 +4,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) plug
 
 ![The notice above the composer: the provider is not responding, continuing in Claude Code in 15 seconds](docs/notice.png)
 
-It saves the conversation to a file, opens a terminal tab in DSH's sidebar, and starts the vendor's own CLI there, under your own login, with a prompt to read that file and carry on. No model is needed for the handoff, so it works with your provider offline.
+It saves the conversation to a file, opens a terminal tab in DSH's sidebar, and starts the vendor's own CLI there, under your own login, with a prompt to read a short brief and carry on. No model is needed for the handoff, so it works with your provider offline.
 
 It starts a new conversation in the other tool. To stay in the same DSH session, set up a second provider in DSH instead.
 
@@ -53,6 +53,7 @@ Any CLI that starts an interactive session with a prompt as its last argument ca
 - **New folders:** the tools ask whether to trust a folder the first time. An automatic handoff waits there for your answer.
 - **DSH learns what the other tool did only from its log.** The tool is asked to note each finished step in a file in your temp folder. When you write to DSH again, the log is added to your message, as information and not as instructions. A tool may forget a step, or have no permission to write the file, so check before repeating anything that sends or publishes. It is kept for 7 days after the last entry, but a reboot can clear the temp folder sooner.
 - **The conversation goes to the other tool's provider,** tool output and any secrets the session saw included. The file is written to `~/.local/state/dsh-outage-handoff`, readable only by you, and deleted after 7 days, the next time DSH starts or hands off a session.
+- **A long conversation is not read whole.** Over 60,000 characters, the brief gives the tool your latest requests, DSH's last summary, reply and to-do list, and the last failed step, all cut to size. The full conversation is there to search. This sends less at first, but the tool can still open all of it, and nothing is redacted.
 - Tool results are included, but model reasoning, images and subagent conversations are not.
 - Background jobs and subagents that DSH had already started may keep running, and can still change files. The other tool gets a list of the background jobs, and DSH adds a line to it when one ends. It is asked to check a job with no recorded end before repeating it, but nothing locks the files. Subagents are not on the list.
 
