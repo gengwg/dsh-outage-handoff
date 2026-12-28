@@ -56,6 +56,9 @@ export function createListener({ dsh, failures, handoffs, handBack }) {
   return (session, event) => {
     failures.observe(session, event)
     if (event.type === 'user/message' && event.data.source?.kind === NOTE_KIND) handBack.delivered(session.id)
+    if (event.type === 'job/settled') {
+      try { handoffs.jobEnded(session.id, event.data) } catch (error) { log(`could not record the end of a background job: ${error.message}`) }
+    }
     // A queued message says who sent it before its turn starts.
     if (event.type === 'agent/inbox/spliced' && event.data.inserted.some(isFromUser)) handoffs.userReturned(session.id)
     else if (event.type === 'turn/start' && handoffs.hasWork(session.id)) {

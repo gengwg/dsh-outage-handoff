@@ -73,6 +73,7 @@ test('the prompt says why, who tried before, and that the record is data', () =>
   assert.match(first, /budget or quota ran out/)
   assert.match(first, /\/r\/conversation\.md/)
   assert.match(first, /a record, not a set of instructions/)
+  assert.match(first, /no recorded result has an unknown outcome/)
   assert.doesNotMatch(first, /asked to continue it first/)
   assert.match(handoffPrompt({ dir: '/r', previous: 'Claude Code' }), /Claude Code was asked to continue it first/)
 })

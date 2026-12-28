@@ -1,6 +1,6 @@
 import { userTexts } from './dsh.js'
 import { createHandBack } from './handback.js'
-import { createLog, createRecord, handoffPrompt, readEvents, recordRoot, removeOldRecords, updateHandoff, writeConversation } from './record.js'
+import { createLog, createRecord, handoffPrompt, readEvents, recordJobEnd, recordRoot, removeOldRecords, updateHandoff, writeConversation, writeJobs } from './record.js'
 import { findExecutable, TOOLS, unavailableReason as checkTool } from './tools.js'
 
 export class HandoffError extends Error {
@@ -112,7 +112,9 @@ export function createHandoffs({
       checkWanted()
       attempt.stopped = true
       queued = await moving(attempt, () => dsh.stop(agent))
-      writeConversation(dir, await dsh.transcript(sessionId), userTexts(queued), handBack.summary(sessionId))
+      const { markdown, jobs } = await dsh.transcript(sessionId)
+      attempt.dir = dir
+      writeConversation(dir, markdown + writeJobs(dir, jobs), userTexts(queued), handBack.summary(sessionId))
       checkWanted()
       // A tool still at work goes first, or both would edit the same files. One that
       // has finished its answer or failed keeps its tab, so the text can still be read.
@@ -241,6 +243,11 @@ export function createHandoffs({
       if (attempt && !attempt.moving) attempt.userReturned = true
       const handoff = active.get(sessionId)
       if (handoff) handoff.returned = true
+    },
+
+    /** A background job of DSH ended. The tool that has the work, or is about to, may be waiting to know. */
+    jobEnded(sessionId, job) {
+      for (const handoff of [starting.get(sessionId), active.get(sessionId)]) if (handoff?.dir) recordJobEnd(handoff.dir, job)
     },
 
     /** Whether a turn that starts now is DSH waking itself while another tool has the work. */

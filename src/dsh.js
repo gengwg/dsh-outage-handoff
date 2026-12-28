@@ -77,7 +77,7 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
     async transcript(sessionId) {
       const { formatSessionMarkdown } = await loadFormatter()
       const { events } = await ctx.sessionQuery.readSession(sessionId)
-      return formatSessionMarkdown(events)
+      return { markdown: formatSessionMarkdown(events), jobs: backgroundJobs(events, sessionId) }
     },
 
     /**
@@ -109,6 +109,25 @@ export function createDsh(ctx, { loadFormatter = () => import('@deepseek-ai/dsh-
       }
     },
   }
+}
+
+/**
+ * The background jobs a session started, each with how it ended, if it did. The
+ * Markdown leaves DSH's own notices out, so there a finished job looks unfinished.
+ * DSH logs commands it waited for as jobs too; those end before their call has a result.
+ */
+export function backgroundJobs(events, sessionId) {
+  const jobs = new Map()
+  const answered = new Set()
+  for (const { type, data } of events) {
+    if (type === 'tool/result') answered.add(data.message.toolCallId)
+    else if (type === 'job/registered' && data.owner === sessionId) jobs.set(data.jobId, data)
+    else if (type === 'job/settled' && jobs.has(data.jobId)) {
+      if (data.toolCall && !answered.has(data.toolCall.rootCallId)) jobs.delete(data.jobId)
+      else jobs.set(data.jobId, data)
+    }
+  }
+  return [...jobs.values()]
 }
 
 // `retry` is the Retry button on a failed turn.
