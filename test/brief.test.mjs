@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderBrief, sessionState, SHORT } from '../src/brief.js'
+import { renderBrief, SHORT } from '../src/brief.js'
+import { createDsh, sessionState } from '../src/dsh.js'
 
 const text = (value) => [{ type: 'text', text: value }]
 const user = (value, kind = 'user', surfaceOp = 'append') => ({ type: 'user/message', surfaceOp, data: { source: { kind }, content: text(value) } })
@@ -58,4 +59,14 @@ test('a huge session still gives a small brief, with the newest request in it', 
   assert.match(long, /older left out/)
   assert.match(long, /> request 49 /)
   assert.match(long, /\[exit code: 2\]/)
+})
+
+test('a log entry nobody expected costs the brief, not the handoff', async () => {
+  for (const odd of [{ type: 'todo/write', data: {} }, { type: 'user/message', surfaceOp: 'append', data: {} }]) {
+    const dsh = createDsh({ sessionQuery: { readSession: async () => ({ events: [odd] }) } }, { loadFormatter: async () => ({ formatSessionMarkdown: () => '# record' }) })
+    const { markdown, state } = await dsh.transcript('s1')
+    assert.equal(markdown, '# record')
+    assert.match(renderBrief({ conversation: '/r/conversation.md', size: SHORT + 1, state }), /could not be summarized\. Start from the end/)
+  }
+  assert.match(brief([{ type: 'todo/write', data: { todos: [{ status: 'pending' }] } }]), /\| \[pending\]/)
 })
