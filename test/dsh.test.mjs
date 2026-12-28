@@ -119,7 +119,7 @@ test('the other tool can tell a finished job from one with an unknown outcome, a
   const [done, open, later] = [started('j1', 'c1'), started('j2', 'c2'), started('j3', 'c3')]
   const s = setup(t, { events: [done, answered('c1'), open, answered('c2'), settled(done, 'exit code: 3')] })
   await s.handoffs.startByHand('s1', 'claude')
-  assert.match(s.record(), /## DSH background jobs[^]*jobs\.md/)
+  assert.match(s.record(), /## DSH background jobs[^]*jobs\.md[^]*look at the list again before you edit/)
   const before = '- j1 started 1970-01-01T00:00:00.000Z: run j1 --all\n- j1 ended 1970-01-01T00:00:01.000Z: completed (exit code: 3)\n- j2 started 1970-01-01T00:00:00.000Z: run j2 --all\n'
   assert.equal(s.record('jobs.md'), before)
   s.append('job/settled', settled(later).data)
