@@ -103,7 +103,7 @@ export function writeJobs(dir, jobs) {
   const file = join(dir, 'jobs.md')
   const lines = jobs.map((job) => `- ${job.jobId} started ${new Date(job.startedAt).toISOString()}: ${job.label.trim().replace(/\s+/g, ' ').slice(0, 500)}\n${job.finishedAt ? jobEnd(job) : ''}`)
   writeFileSync(file, lines.join(''), { mode: 0o600 })
-  return `\n## DSH background jobs\n\nThey are listed in ${file}, and DSH adds a line there when one ends. A job with no such line may still be running and changing files, or DSH may have closed before it could tell.\n`
+  return `\n## DSH background jobs\n\nThey are listed in ${file}, and DSH adds a line there when one ends. A job with no such line may still be running and changing files, or DSH may have closed before it could tell. While one is open, look at the list again before you edit, and reread a file the job may have changed.\n`
 }
 
 /** A job from before the handoff ended after it. */
